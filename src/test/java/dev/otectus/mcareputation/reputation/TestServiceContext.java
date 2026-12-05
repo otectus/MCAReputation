@@ -1,12 +1,17 @@
 package dev.otectus.mcareputation.reputation;
 
+import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.state.ReputationSavedData;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.eventbus.api.Event;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -21,6 +26,7 @@ final class TestServiceContext implements ServiceContext {
 
     final ReputationSavedData data = ReputationSavedData.createForTest();
     final List<Event> posted = new ArrayList<>();
+    final Map<CommunityKey, CommunityMetadata> liveMetadata = new HashMap<>();
 
     boolean serverThread = true;
 
@@ -84,6 +90,21 @@ final class TestServiceContext implements ServiceContext {
         if (listener != null) {
             listener.accept(event);
         }
+    }
+
+    @Override
+    public CommunityMetadata resolveMetadata(CommunityKey community, long gameTime) {
+        return liveMetadata.getOrDefault(community, CommunityMetadata.EMPTY);
+    }
+
+    TestServiceContext liveVillage(CommunityKey key, String name, long seen) {
+        liveMetadata.put(key, new CommunityMetadata(name, Optional.empty(), seen));
+        return this;
+    }
+
+    TestServiceContext clearLiveVillages() {
+        liveMetadata.clear();
+        return this;
     }
 
     List<Class<?>> postedTypes() {

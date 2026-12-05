@@ -148,6 +148,18 @@ public final class CreditWindowTrackers {
                 new CreditWindow(0, OptionalInt.empty(), false);
     }
 
+    /**
+     * Initial window answer when no tracker record exists yet: when a subject limit applies and a
+     * usable subject key is present, the first occurrence sits at subject ordinal {@code 0} rather than
+     * {@link OptionalInt#empty()} (which means missing subject data under §10.2).
+     */
+    public static CreditWindow firstWindow(Optional<String> subjectKey, boolean subjectRequired) {
+        if (subjectRequired && boundKey(subjectKey).isPresent()) {
+            return new CreditWindow(0, OptionalInt.of(0), false);
+        }
+        return CreditWindow.FIRST;
+    }
+
     public boolean isEmpty() {
         return groups.isEmpty() && subjects.isEmpty() && !overflow;
     }

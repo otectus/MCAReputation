@@ -11,6 +11,7 @@ import dev.otectus.mcareputation.api.profile.ProfiledDelivery;
 import dev.otectus.mcareputation.api.profile.ProfiledDeliveryResult;
 import dev.otectus.mcareputation.api.profile.VillagerProfileSnapshot;
 import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.compat.townstead.TownsteadIntake;
 import dev.otectus.mcareputation.event.CoreIncidentAuthorities;
 import dev.otectus.mcareputation.community.CommunityResolver;
 import dev.otectus.mcareputation.incident.IncidentStatus;
@@ -85,8 +86,9 @@ public final class McaReputationApi {
     /**
      * Whether requests attributed to this source's mod are currently accepted (§23's
      * {@code enableQuestsIntegration} / {@code enableConversationsIntegration} /
-     * {@code enableCrimeIntegration} / {@code enableUltimaKingdomsIntegration}). Sources from any
-     * other namespace — the core hooks, commands, third-party mods — are always accepted.
+     * {@code enableCrimeIntegration} / {@code enableCorpsesIntegration} /
+     * {@code enableKingdomsIntegration} / {@code enableTownsteadIntegration}). Sources from any other
+     * namespace — the core hooks, commands, other third-party mods — are always accepted.
      */
     private static boolean integrationEnabled(@Nullable ResourceLocation source) {
         if (source == null) {
@@ -101,8 +103,15 @@ public final class McaReputationApi {
         if (McaReputation.CRIME_MOD_ID.equals(source.getNamespace())) {
             return McaReputationConfig.crimeIntegrationEnabled();
         }
-        if (McaReputation.ULTIMA_KINGDOMS_MOD_ID.equals(source.getNamespace())) {
-            return McaReputationConfig.ultimaKingdomsIntegrationEnabled();
+        if (McaReputation.CORPSES_MOD_ID.equals(source.getNamespace())) {
+            return McaReputationConfig.corpsesIntegrationEnabled();
+        }
+        if (McaReputation.KINGDOMS_MOD_ID.equals(source.getNamespace())
+                || McaReputation.LEGACY_KINGDOMS_MOD_ID.equals(source.getNamespace())) {
+            return McaReputationConfig.kingdomsIntegrationEnabled();
+        }
+        if (McaReputation.TOWNSTEAD_MOD_ID.equals(source.getNamespace())) {
+            return McaReputationConfig.townsteadIntegrationEnabled();
         }
         return true;
     }
@@ -373,16 +382,14 @@ public final class McaReputationApi {
                         if (record.isSuperseded() || !definition.gossip().isTellable()) {
                             return Optional.<dev.otectus.mcareputation.api.ExternalGossipCandidate>empty();
                         }
-                        var metadata = dev.otectus.mcareputation.state.ReputationSavedData.get(server)
-                                .player(player)
-                                .flatMap(playerRecord -> playerRecord.community(community))
-                                .map(communityRecord -> communityRecord.metadata())
-                                .orElse(dev.otectus.mcareputation.community.CommunityMetadata.EMPTY);
+                        long now = gameTime(server);
+                        var metadata = dev.otectus.mcareputation.reputation.ReputationService
+                                .communityMetadata(server, player, community, now);
                         return Optional.of(new dev.otectus.mcareputation.api.ExternalGossipCandidate(
                                 record.id(),
                                 record.type(),
                                 record.createdGameTime(),
-                                record.ageTicks(gameTime(server)),
+                                record.ageTicks(now),
                                 community.asString(),
                                 metadata.name(),
                                 definition.gossip().tone().orElse(""),
@@ -617,9 +624,10 @@ public final class McaReputationApi {
     /** Records one deed. The only way to change canonical standing (§8, §18). */
     public static ReputationResult record(ReputationRequest request) {
         if (request != null && !integrationEnabled(request.source())) {
-            return ReputationResult.rejected(ReputationResult.Reason.DISABLED, request.community());
+            return TownsteadIntake.deed(request,
+                    ReputationResult.rejected(ReputationResult.Reason.DISABLED, request.community()), true);
         }
-        return ReputationService.record(request);
+        return TownsteadIntake.deed(request, ReputationService.record(request), false);
     }
 
     /**
@@ -635,11 +643,12 @@ public final class McaReputationApi {
      */
     public static DeliveryOutcome deliver(IncidentDelivery delivery) {
         if (delivery != null && !integrationEnabled(delivery.request().source())) {
-            return DeliveryOutcome.of(ReceiptOutcome.REFUSED_DISABLED,
+            return TownsteadIntake.delivery(delivery.request(), DeliveryOutcome.of(ReceiptOutcome.REFUSED_DISABLED,
                     ReputationResult.rejected(ReputationResult.Reason.DISABLED,
-                            delivery.request().community()));
+                            delivery.request().community())), true);
         }
-        return ReputationService.deliver(delivery);
+        return TownsteadIntake.delivery(delivery == null ? null : delivery.request(),
+                ReputationService.deliver(delivery), false);
     }
 
     /**
@@ -730,18 +739,22 @@ public final class McaReputationApi {
      */
     public static ReputationResult recordSuperseding(ReputationRequest successor, SupersedeSpec spec) {
         if (successor != null && !integrationEnabled(successor.source())) {
-            return ReputationResult.rejected(ReputationResult.Reason.DISABLED, successor.community());
+            return TownsteadIntake.deed(successor,
+                    ReputationResult.rejected(ReputationResult.Reason.DISABLED, successor.community()), true);
         }
-        return ReputationService.recordSuperseding(successor, spec);
+        return TownsteadIntake.deed(successor, ReputationService.recordSuperseding(successor, spec), false);
     }
 
     /** Moves an incident to a stronger status (§15.2). Idempotent; a weaker status is refused. */
     public static ResolutionResult resolve(MinecraftServer server, UUID player, CommunityKey community,
                                            UUID incident, IncidentStatus status, ResourceLocation source) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolve(server, player, community, incident, status, source, gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolve(server, player, community, incident, status, source, gameTime(server)),
+                false);
     }
 
     /** Resolves whichever incident a selector picks — server-side and deterministic (§29.6). */
@@ -749,10 +762,12 @@ public final class McaReputationApi {
                                                      CommunityKey community, IncidentQuery selector,
                                                      IncidentStatus status, ResourceLocation source) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolveBySelector(server, player, community, selector, status, source,
-                gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolveBySelector(server, player, community, selector, status, source,
+                        gameTime(server)), false);
     }
 
     /**
@@ -766,10 +781,12 @@ public final class McaReputationApi {
                                                      SpeakerContext speaker, IncidentStatus status,
                                                      ResourceLocation source) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolveBySelector(server, player, community, selector, speaker, status,
-                source, gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolveBySelector(server, player, community, selector, speaker, status,
+                        source, gameTime(server)), false);
     }
 
     /**
@@ -787,10 +804,12 @@ public final class McaReputationApi {
                                                 UUID incidentId, IncidentStatus status,
                                                 ResourceLocation source, String operationKey) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolveBound(server, player, community, incidentId, status, source,
-                operationKey, gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolveBound(server, player, community, incidentId, status, source,
+                        operationKey, gameTime(server)), false);
     }
 
     // ------------------------------------------------------------------
@@ -1290,13 +1309,19 @@ public final class McaReputationApi {
      */
     public static ProfiledDeliveryResult deliverProfiled(ProfiledDelivery delivery) {
         if (delivery != null && !integrationEnabled(delivery.delivery().request().source())) {
-            return ProfiledDeliveryResult.withoutProfile(
+            ProfiledDeliveryResult refused = ProfiledDeliveryResult.withoutProfile(
                     DeliveryOutcome.of(ReceiptOutcome.REFUSED_DISABLED,
                             ReputationResult.rejected(ReputationResult.Reason.DISABLED,
                                     delivery.delivery().request().community())),
                     ProfileAvailability.DISABLED);
+            TownsteadIntake.delivery(delivery.delivery().request(), refused.outcome(), true);
+            return refused;
         }
-        return ReputationService.deliverProfiled(delivery);
+        ProfiledDeliveryResult result = ReputationService.deliverProfiled(delivery);
+        if (delivery != null && delivery.delivery() != null && result != null) {
+            TownsteadIntake.delivery(delivery.delivery().request(), result.outcome(), false);
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------

@@ -84,12 +84,31 @@ mcaProbeVersions.eachWithIndex { version, i ->
     }
 }
 
+// Townstead's public api.v1, for compat/townstead/v1 only. Townstead publishes no API artifact, so the
+// compile-only jar in libs/api/ is the api/v1 package extracted from the PUBLISHED mod jar (see
+// extractTownsteadApi) and pinned by SHA-256 in gradle.properties; verifyTownsteadApi refuses the
+// build the moment it is swapped. It is never shipped and never on a run classpath: at runtime the
+// classes come from the installed Townstead, and the adapter is only loaded once Townstead is.
+// `townsteadPublished` is that published jar itself, raw and without dependencies, for the binding
+// probe (TownsteadBindingProbeTest) and for regenerating the API jar.
+ext.townsteadApiJar = file("libs/api/townstead-api-${townstead_version}-v1.jar")
+configurations.create('townsteadPublished') {
+    canBeConsumed = false
+    transitive = false
+}
+
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
 
     mcaProbeVersions.eachWithIndex { version, i ->
         add("mcaProbe${i}", "maven.modrinth:minecraft-comes-alive-reborn:${version}")
     }
+
+    // Townstead api.v1: compile-only for the adapter, and on the unit-test classpath so the adapter
+    // can be exercised against a fake TownsteadApiV1 (the probe test hides it again to read the real jar).
+    compileOnly files(townsteadApiJar)
+    testImplementation files(townsteadApiJar)
+    townsteadPublished "maven.modrinth:townstead:${townstead_version}"
 
     // MCA Reborn — obfuscated production (Universal) jar, remapped to our dev mappings by fg.deobf.
     //
@@ -127,6 +146,15 @@ test {
                 .flatten()
                 .findAll { it.name.contains('minecraft-comes-alive') }
                 .join(File.pathSeparator)
+        // The published Townstead jar and the pins it must match, for TownsteadBindingProbeTest.
+        systemProperty 'mcareputation.townstead.published',
+                configurations.getByName('townsteadPublished').files.find { it.name.startsWith('townstead') }?.absolutePath ?: ''
+        systemProperty 'mcareputation.townstead.version', townstead_version
+        systemProperty 'mcareputation.townstead.sha1', townstead_artifact_sha1
+        systemProperty 'mcareputation.townstead.mcaPin', townstead_mca_pin
+        systemProperty 'mcareputation.townstead.apiJar', townsteadApiJar.absolutePath
+        systemProperty 'mcareputation.townstead.sourceCommit', townstead_source_commit
+        systemProperty 'mcareputation.probe.versions', mcaProbeVersions.join(',')
     }
     testLogging {
         events 'passed', 'skipped', 'failed'
@@ -140,6 +168,7 @@ tasks.named('processResources', ProcessResources).configure {
             forge_version: forge_version, forge_version_range: forge_version_range,
             loader_version_range: loader_version_range,
             mca_version_range: mca_version_range,
+            townstead_version_range: townstead_version_range,
             mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
             mod_authors: mod_authors, mod_description: mod_description,
     ]
@@ -169,6 +198,91 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 /**
+ * The vendored Townstead api.v1 jar is what compat/townstead/v1 was written and tested against, so a
+ * changed jar is a changed contract. Its SHA-256 is pinned in gradle.properties and checked before
+ * anything compiles against it, and its shape is asserted: the api.v1 entry point present, and nothing
+ * outside com/aetherianartificer/townstead/api/v1/ (a full mod jar, or Townstead internals, is refused).
+ */
+tasks.register('verifyTownsteadApi') {
+    group = 'verification'
+    description = 'Checks the vendored Townstead api.v1 jar against its pinned SHA-256 and shape.'
+    inputs.file(townsteadApiJar)
+    inputs.property('sha256', townstead_api_jar_sha256)
+    doLast {
+        if (!townsteadApiJar.isFile()) {
+            throw new GradleException("Townstead api.v1 jar missing at ${townsteadApiJar}. Regenerate it from the " +
+                    "published artifact with the extractTownsteadApi task.")
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(townsteadApiJar.bytes)
+        def actual = digest.collect { String.format('%02x', it) }.join('')
+        if (actual != townstead_api_jar_sha256) {
+            throw new GradleException("${townsteadApiJar.name} has SHA-256 ${actual}, but gradle.properties pins " +
+                    "townstead_api_jar_sha256=${townstead_api_jar_sha256}. A changed api.v1 jar is a changed " +
+                    "contract: regenerate it deliberately (extractTownsteadApi) and update the pin.")
+        }
+        boolean entryPoint = false
+        def foreign = []
+        new java.util.zip.ZipFile(townsteadApiJar).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (!entry.name.endsWith('.class')) return
+                if (entry.name == 'com/aetherianartificer/townstead/api/v1/TownsteadApiV1.class') entryPoint = true
+                if (!entry.name.startsWith('com/aetherianartificer/townstead/api/v1/')) foreign << entry.name
+            }
+        }
+        if (!entryPoint || !foreign.isEmpty()) {
+            throw new GradleException("${townsteadApiJar.name} is not a Townstead api.v1 jar " +
+                    "(entry point present: ${entryPoint}; classes outside api/v1: ${foreign.take(5)}).")
+        }
+    }
+}
+
+tasks.named('compileJava').configure {
+    dependsOn 'verifyTownsteadApi'
+}
+
+/**
+ * Regenerates libs/api/townstead-api-<version>-v1.jar from the published Townstead jar: its api/v1
+ * package byte for byte, nothing else, in a reproducible archive. The published jar's SHA-1 is checked
+ * against townstead_artifact_sha1 first, so the vendored classes provably come from the release.
+ */
+tasks.register('extractTownsteadApi', Jar) {
+    group = 'build setup'
+    description = 'Extracts the api.v1 package from the published Townstead jar into libs/api/.'
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    destinationDirectory = file('libs/api')
+    archiveFileName = "townstead-api-${townstead_version}-v1.jar"
+    def published = configurations.getByName('townsteadPublished')
+    inputs.files(published)
+    from({ zipTree(published.singleFile) }) {
+        include 'com/aetherianartificer/townstead/api/v1/**'
+    }
+    manifest {
+        attributes([
+                'Townstead-Api-Version'  : townstead_version,
+                'Townstead-Api-Source'   : "maven.modrinth:townstead:${townstead_version} (sha1 ${townstead_artifact_sha1})",
+                'Townstead-Source-Commit': townstead_source_commit
+        ])
+    }
+    doFirst {
+        def jar = published.singleFile
+        def sha1 = java.security.MessageDigest.getInstance('SHA-1').digest(jar.bytes)
+                .collect { String.format('%02x', it) }.join('')
+        if (sha1 != townstead_artifact_sha1) {
+            throw new GradleException("${jar.name} has SHA-1 ${sha1}, not the published townstead_artifact_sha1 " +
+                    "${townstead_artifact_sha1}; refusing to vendor classes from an unverified artifact.")
+        }
+    }
+    doLast {
+        def out = archiveFile.get().asFile
+        def sha256 = java.security.MessageDigest.getInstance('SHA-256').digest(out.bytes)
+                .collect { String.format('%02x', it) }.join('')
+        logger.lifecycle("extractTownsteadApi: wrote ${out.name}; set townstead_api_jar_sha256=${sha256}")
+    }
+}
+
+/**
  * Spec 36.5 static jar check: the shipped artifact must not contain a single class from an
  * optional companion mod, from Architectury, or from any other mod. Reputation depends on
  * nothing but Forge and MCA, so anything under those package roots means a build-file mistake.
@@ -181,7 +295,9 @@ tasks.register('checkJarContents') {
         def forbidden = ['dev/otectus/mcaquests/', 'dev/otectus/mcaconversations/',
                          'dev/architectury/', 'me/shedaniel/',
                          'forge/net/mca/', 'forge/net/conczin/mca/',
-                         'net/mca/', 'net/conczin/mca/']
+                         'net/mca/', 'net/conczin/mca/',
+                         // Townstead's api.v1 is compile-only; its classes come from the installed mod.
+                         'com/aetherianartificer/']
         def jarFile = tasks.named('jar').get().archiveFile.get().asFile
         def offenders = []
         new java.util.zip.ZipFile(jarFile).withCloseable { zip ->

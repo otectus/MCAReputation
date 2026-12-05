@@ -29,8 +29,10 @@ dev.otectus.mcareputation.client                     14 files
 dev.otectus.mcareputation.command                    2 files
 dev.otectus.mcareputation.community                  3 files
 dev.otectus.mcareputation.compat                     3 files
+dev.otectus.mcareputation.compat.townstead           9 files
+dev.otectus.mcareputation.compat.townstead.v1        2 files
 dev.otectus.mcareputation.credit                     3 files
-dev.otectus.mcareputation.data                       4 files
+dev.otectus.mcareputation.data                       5 files
 dev.otectus.mcareputation.event                      10 files
 dev.otectus.mcareputation.incident                   15 files
 dev.otectus.mcareputation.network                    8 files
@@ -52,7 +54,7 @@ dev.otectus.mcareputation.util                       3 files
 
 | id | field | type | declared in |
 |---|---|---|---|
-| `community` | `STANDING_CONDITION` | `LootItemConditionType` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
+| `community` | `COMMUNITY_ARGUMENT` | `ArgumentTypeInfo<?, ?>` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
 
 ## Data generation
 
@@ -72,7 +74,7 @@ _No datagen providers detected — assets and data JSON are hand-written._
 | block tags | 0 |
 | item tags | 0 |
 | biome modifiers | 0 |
-| lang files | en_us.json |
+| lang files | en_us.json, es_es.json, zh_cn.json |
 
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
@@ -80,7 +82,13 @@ Run `check_mod.py` for a full consistency check (missing models, lang keys, text
 
 
 
+
 ## Current focus
+
+0.6.2: Townstead 0.8.0 compatibility, first stage (docs/TOWNSTEAD.md) — the optional `compat/townstead`
+adapter, `enableTownsteadIntegration`, `/mcareputation debug townstead` and readable Townstead deed lines.
+Headless server gates passed; the player-connected ones are in PRODUCTION_TESTS.md §8. The later stages
+wait on Townstead publishing contracts (attribution, recovery, Chronicle import, rebirth, politics, dialogue).
 
 0.6.0 public profiles: shipped through P7 (protocol 5, screen expansion, config and debug commands).
 P9 is documentation; independent runtime verification is still owed — see PRODUCTION_TESTS.md §7.
@@ -138,7 +146,35 @@ P9 is documentation; independent runtime verification is still owed — see PROD
 - **A server-pushed screen open sends no request of its own.** The server sends the snapshot for
   the named community immediately before `OpenScreenS2C`; an unnamed request's reply would replace it.
 
+- **Townstead is read, never produced for.** Townstead's own `ReputationDeeds` files its three deeds under
+  `townstead:deeds`; this mod gates them (`enableTownsteadIntegration`), tallies how each was answered
+  (`compat/townstead/TownsteadIntake`, in memory, per world) and renders them, but registers no second
+  producer and no Chronicle projection until Townstead offers a hand-over.
+- **Only `compat/townstead/v1` names a Townstead type**, compiled against `libs/api/townstead-api-*-v1.jar`
+  (the published jar's api/v1 package, SHA-256 pinned in gradle.properties) and loaded by name from
+  `TownsteadBridge` after `ModList` reports Townstead. `OptionalClassloadTest` and `checkJarContents`
+  enforce it; `TownsteadBindingProbeTest` replays every linked member against the published jar.
+- **The Townstead deed presentation rule retires itself** (`compat/townstead/TownsteadDeedPresentation`):
+  only the three ids, only under Townstead 0.8.0's own display key with no arguments, only with no
+  subjects. The record keeps the canonical building id; the label is `buildingType.<id>` on the client.
+- MCA: Kingdoms writes under `mcakingdoms` and, from its pre-rename jar, `ultima_kingdoms`; one switch
+  (`enableKingdomsIntegration`, ANDed with the deprecated `enableUltimaKingdomsIntegration`) gates both. The
+  journal adopts `ultima_kingdoms:*` cursors for `mcakingdoms:*` consumers (`StandingOutbox.RENAMED_FROM`).
+  Drop the old id, key and alias in the release after next.
+- **Runecraft RPG companion safeguards (`0.6.5`):** `McaCompat` filters out hostile raider proxies marked
+  with `mcamobcompat_hostile` and resolves bridged guards/recruits via `mcamobcompat:proxy` without
+  naming `mcamobcompat` classes; `IncidentVisibility` accepts `"public"` as a load alias for `village`;
+  `CompanionFallbackProfiles` conditionally seeds fallback profiles when `mcacorpses` incidents load
+  without bundled profiles; `enableCorpsesIntegration` gates `mcacorpses:*` writes; `FakePlayer` actors
+  are excluded from automatic deed hooks; `ReputationScreen` / `McaScreenCompat` / `ReputationClient`
+  resolve interacted villager entities directly and shift the Standing button clear of existing
+  `InteractScreen` widgets.
+
 ## Known issues
+
+- The Townstead player-connected gates (a reported building, the switch refusing a real deed, gossip,
+  the Open Standing key after a Townstead dialogue) are unrun: PRODUCTION_TESTS.md §8. NeoForge with
+  Townstead 0.8.0 cannot be certified until a NeoForge Townstead 0.8.0 and MCA 7.7.37 are published.
 
 - An interval of **per-community** decay immunity that no query observed ages in one step at the next
   read, in the profile channel as in the scalar one. Documented in CHANGELOG.md and in

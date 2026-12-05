@@ -4,9 +4,10 @@ import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.api.event.ReputationChangedEvent;
 import dev.otectus.mcareputation.api.event.ReputationTierChangedEvent;
 import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.reputation.ReputationService;
 import dev.otectus.mcareputation.reputation.ReputationTier;
+import dev.otectus.mcareputation.reputation.ReputationTierSet;
 import dev.otectus.mcareputation.reputation.ReputationTiers;
-import dev.otectus.mcareputation.state.ReputationSavedData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.TickEvent;
@@ -65,6 +66,8 @@ public final class ReputationFeedback {
         boolean downward;
         /** Set by a change the player earned. Background causes never raise it, and never speak. */
         boolean loud;
+        String initialTierId;
+        int initialIndex = -1;
         String newTierId;
         final List<String> milestoneTierIds = new ArrayList<>();
     }
@@ -94,10 +97,18 @@ public final class ReputationFeedback {
     @SubscribeEvent
     public static void onTierChanged(ReputationTierChangedEvent event) {
         Pending pending = pending(event.playerId(), event.community());
-        pending.tierChanged = true;
-        pending.downward = event.downward();
+        ReputationTierSet ladder = ReputationTiers.getDefault();
+        if (pending.initialTierId == null) {
+            pending.initialTierId = event.oldTierId();
+            pending.initialIndex = ladder.indexOf(event.oldTierId());
+        }
         pending.newTierId = event.newTierId();
-        if (event.upward() && event.firstTime()) {
+        pending.tierChanged = !event.newTierId().equals(pending.initialTierId);
+        int newIndex = ladder.indexOf(event.newTierId());
+        pending.downward = pending.tierChanged && (pending.initialIndex >= 0 && newIndex >= 0
+                ? newIndex < pending.initialIndex
+                : event.downward());
+        if (event.upward() && event.firstTime() && !pending.milestoneTierIds.contains(event.newTierId())) {
             pending.milestoneTierIds.add(event.newTierId());
         }
     }
@@ -180,12 +191,10 @@ public final class ReputationFeedback {
         return PENDING.getOrDefault(playerId, Map.of());
     }
 
-    /** The cached village name, or the localized "Village #n" fallback (§12.3). */
+    /** The live or cached village name, or the localized "Village #n" fallback (§12.3). */
     private static Component communityName(ServerPlayer player, CommunityKey community) {
-        return ReputationSavedData.get(player.server).player(player.getUUID())
-                .flatMap(record -> record.community(community))
-                .map(record -> record.metadata().displayName(community))
-                .orElseGet(() -> dev.otectus.mcareputation.community.CommunityMetadata.EMPTY
-                        .displayName(community));
+        long gameTime = player.server.overworld().getGameTime();
+        return ReputationService.communityMetadata(player.server, player.getUUID(), community, gameTime)
+                .displayName(community);
     }
 }

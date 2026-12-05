@@ -1,5 +1,6 @@
 package dev.otectus.mcareputation.incident;
 
+import dev.otectus.mcareputation.compat.townstead.TownsteadDeedPresentation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -28,6 +29,11 @@ import java.util.Optional;
  *
  * <p>A definition whose display already carries its own arguments is left exactly as authored: a pack
  * that wants full control keeps it.
+ *
+ * <p>One scoped exception, {@link TownsteadDeedPresentation}: Townstead 0.8.0's three deeds were written
+ * for a different slot convention and are rendered from their stored context instead, for exactly as
+ * long as their shipped definitions are the ones loaded. The convention above is unchanged for
+ * everything else.
  */
 public final class IncidentDisplay {
 
@@ -49,6 +55,10 @@ public final class IncidentDisplay {
             }
             if (translatable.getArgs().length > 0) {
                 return template; // the pack supplied its own arguments; respect them
+            }
+            Optional<Component> compatibility = TownsteadDeedPresentation.display(definition, record);
+            if (compatibility.isPresent()) {
+                return compatibility.get();
             }
             List<IncidentSubject> subjects = record.subjects();
             String first = subjects.isEmpty() ? "" : subjects.get(0).displayName();
@@ -80,8 +90,8 @@ public final class IncidentDisplay {
                             ? "" : record.subjects().get(0).displayName()));
         }
         return requested.stream().limit(GossipSpec.MAX_ARGUMENTS)
-                .map(name -> Component.literal(gossipVariable(name, record, playerName)))
-                .map(Component.class::cast)
+                .map(name -> TownsteadDeedPresentation.gossipArgument(definition, record, name)
+                        .orElseGet(() -> Component.literal(gossipVariable(name, record, playerName))))
                 .toList();
     }
 

@@ -82,7 +82,11 @@ public final class ClientReputationData {
         page = packet.page();
         pageCount = Math.max(1, packet.pageCount());
         totalCommunities = packet.totalCommunities();
-        THROTTLE.onReply();
+        if (packet.requestId() == SnapshotIdentity.UNSOLICITED) {
+            THROTTLE.onUnsolicitedSnapshot();
+        } else {
+            THROTTLE.onReply();
+        }
         if (Minecraft.getInstance().screen instanceof ReputationScreen screen) {
             screen.onDataRefreshed();
         }

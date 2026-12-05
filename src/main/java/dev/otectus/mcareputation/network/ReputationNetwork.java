@@ -123,6 +123,7 @@ public final class ReputationNetwork {
     public static void openScreenWithSnapshot(ServerPlayer player,
                                               @javax.annotation.Nullable CommunityKey community) {
         long gameTime = player.server.overworld().getGameTime();
+        PACING.dropDeferred(player.getUUID());
         sendSnapshot(player, buildSnapshot(player, Optional.ofNullable(community), gameTime), gameTime);
         sendTo(player, new OpenScreenS2C());
     }
@@ -1040,9 +1041,8 @@ public final class ReputationNetwork {
         var ladder = dev.otectus.mcareputation.reputation.ReputationTiers.getDefault();
         var tier = ladder.tierFor(0);
         var next = ladder.nextTier(0);
-        String name = player.level() instanceof ServerLevel level
-                ? CommunityResolver.readMetadata(level, key, gameTime).name()
-                : "";
+        String name = ReputationService.communityMetadata(player.server, player.getUUID(), key, gameTime)
+                .name();
         return new SelectedDetail(key, name, 0, 0, tier.id(), tier.name(), tier.description(),
                 tier.threshold(), next.map(t -> t.id()), next.map(t -> t.name()),
                 next.map(t -> t.threshold()).orElse(tier.threshold()),

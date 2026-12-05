@@ -109,7 +109,7 @@ changes behavior only: no saved record is ever deleted by a config change.
 
 ## Requirements
 
-**Language:** English.
+**Languages:** English, Spanish (`es_es`), Simplified Chinese (`zh_cn`).
 
 | | |
 |---|---|
@@ -120,6 +120,7 @@ changes behavior only: no saved record is ever deleted by a config change.
 | **Optional** | MCA: Quests — quests, projects, and situations become named public deeds |
 | **Optional** | MCA: Conversations — villagers gossip about your actual deeds and treat you accordingly |
 | **Optional** | MCA: Crime — safe to install alongside; the two mods agree on who detects villager harm |
+| **Optional** | Townstead 0.8 (third-party) — its building and spirit deeds read as proper sentences here, and can be switched off from this side |
 
 > This is an **add-on** — MCA Reborn must be installed for it to do anything.
 
@@ -176,6 +177,17 @@ decay, gossip and witnesses come out identical whichever mod saw it, and giving 
 restores detection here on the very next event, no restart. `/mcareputation debug authorities`
 says who currently holds what.
 
+## Optional: Townstead compatibility
+
+Townstead files three deeds of its own into this mod: a building established, a building upgraded, a
+village spirit milestone. This release renders them as readable lines ("Helped establish the village's
+Bakery", in each player's own language), lets a server switch Townstead-sourced deeds off with
+`enableTownsteadIntegration` without losing any history, and adds `/mcareputation debug townstead`, which
+shows what the installed Townstead offers, what it sent, and how each deed was answered. Townstead keeps
+its own deed producer, its Chronicles and its political standing; a new Townstead life keeps your
+standing here. There is no Standing button in Townstead's dialogue screen yet: use the Open Standing key.
+Checked on a Forge dedicated server with published Townstead 0.8 (compatible across 0.8.0 and 0.8.1); optional bridges also support MCA: Kingdoms, MCA: Mob Compatibility (`mcamobcompat_hostile` & `mcamobcompat:proxy`), MCA: Corpses (`enableCorpsesIntegration`), and Runic Skills.
+
 ---
 
 ## Configuration
@@ -222,6 +234,7 @@ systems report it. A mod that does its own villager-harm detection can claim it 
 
 ## Status & license
 
+**0.6.5** — bug fixes and full compatibility with MCA: Corpses, MCA: Mob Compatibility, Townstead 0.8.x, and Runic Skills.
 **0.4.1** — adds the compile-only API artifact for add-ons.
 **0.4.0** — unreleased, in active development.
 **0.3.0** — alpha, first public release.

@@ -251,6 +251,92 @@ class StandingOutboxTest {
         assertFalse(outbox.consumerViews().get(0).live());
     }
 
+    // ------------------------------------------------------------------ renamed consumers (MCA: Kingdoms 0.1.1)
+
+    private static final ResourceLocation OLD_KINGDOMS = new ResourceLocation("ultima_kingdoms", "factions");
+    private static final ResourceLocation NEW_KINGDOMS = new ResourceLocation("mcakingdoms", "factions");
+
+    @Test
+    void aRenamedConsumerResumesFromTheOldCursorWithItsCaptures() {
+        StandingOutbox outbox = new StandingOutbox();
+        UUID epoch = outbox.epoch();
+        outbox.register(consumer(OLD_KINGDOMS, CaptureResult.ready(Map.of("kingdom", "ultima_kingdoms:lunari"))));
+        outbox.append(UUID.randomUUID(), COMMUNITY, 1L, 0, 1, ChangeCause.DEED, false, SOURCE, null, null, 1L);
+        outbox.append(UUID.randomUUID(), COMMUNITY, 2L, 1, 2, ChangeCause.DEED, false, SOURCE, null, null, 2L);
+        outbox.markDurable(outbox.snapshotForSave(Integer.MAX_VALUE));
+        assertEquals(1, outbox.poll(OLD_KINGDOMS, epoch, 0L, 1).deliveries().size());
+        assertEquals(StandingAckResult.ACCEPTED, outbox.acknowledge(OLD_KINGDOMS, epoch, 1L, true));
+        StandingOutbox.Snapshot beforeUpgrade = outbox.snapshotForSave(Integer.MAX_VALUE);
+        outbox.markDurable(beforeUpgrade);
+
+        // The server restarts with the renamed jar: the old consumer never registers again.
+        StandingOutbox restarted = StandingOutbox.load(outbox.save(beforeUpgrade));
+        restarted.register(consumer(NEW_KINGDOMS, CaptureResult.ready(Map.of("kingdom", "mcakingdoms:new"))));
+        StandingRegistration registration = restarted.registration(NEW_KINGDOMS).orElseThrow();
+        assertEquals(1L, registration.acknowledgedThrough(), "the cursor moves with the consumer");
+        assertTrue(restarted.registration(OLD_KINGDOMS).isEmpty());
+        restarted.markDurable(restarted.snapshotForSave(Integer.MAX_VALUE));
+
+        StandingDeliveryBatch batch = restarted.poll(NEW_KINGDOMS, epoch, 1L, 8);
+        assertEquals(StandingDeliveryBatch.Status.READY, batch.status());
+        assertEquals(1, batch.deliveries().size(), "the entry the old consumer never acknowledged is not skipped");
+        assertEquals(2L, batch.deliveries().get(0).envelope().sequence());
+        assertEquals("ultima_kingdoms:lunari", batch.deliveries().get(0).capture().payload().get("kingdom"),
+                "the capture taken when the entry was appended travels with it");
+        assertEquals(java.util.List.of(NEW_KINGDOMS),
+                restarted.consumerViews().stream().map(StandingOutbox.ConsumerView::id).toList());
+    }
+
+    @Test
+    void anOldConsumerWithNothingPendingIsForgottenWhenTheRenamedOneAlreadyHasACursor() {
+        StandingOutbox outbox = new StandingOutbox();
+        UUID epoch = outbox.epoch();
+        outbox.register(consumer(OLD_KINGDOMS, CaptureResult.ready(Map.of())));
+        outbox.append(UUID.randomUUID(), COMMUNITY, 1L, 0, 1, ChangeCause.DEED, false, SOURCE, null, null, 1L);
+        outbox.markDurable(outbox.snapshotForSave(Integer.MAX_VALUE));
+        outbox.poll(OLD_KINGDOMS, epoch, 0L, 8);
+        assertEquals(StandingAckResult.ACCEPTED, outbox.acknowledge(OLD_KINGDOMS, epoch, 1L, true));
+        outbox.register(consumer(NEW_KINGDOMS, CaptureResult.ready(Map.of())));
+        assertTrue(outbox.registration(OLD_KINGDOMS).isPresent(), "a live old consumer is left alone");
+        outbox.unregister(OLD_KINGDOMS);
+        outbox.unregister(NEW_KINGDOMS);
+
+        outbox.register(consumer(NEW_KINGDOMS, CaptureResult.ready(Map.of())));
+        assertTrue(outbox.registration(OLD_KINGDOMS).isEmpty(),
+                "a fully acknowledged cursor nobody will use again is dropped");
+        assertEquals(1L, outbox.registration(NEW_KINGDOMS).orElseThrow().startAfter(),
+                "the renamed consumer keeps the cursor it already had");
+    }
+
+    @Test
+    void anOldConsumerWithUnacknowledgedEntriesIsKeptNotErased() {
+        StandingOutbox outbox = new StandingOutbox();
+        outbox.register(consumer(OLD_KINGDOMS, CaptureResult.ready(Map.of())));
+        outbox.append(UUID.randomUUID(), COMMUNITY, 1L, 0, 1, ChangeCause.DEED, false, SOURCE, null, null, 1L);
+        outbox.register(consumer(NEW_KINGDOMS, CaptureResult.ready(Map.of())));
+        outbox.unregister(OLD_KINGDOMS);
+        outbox.unregister(NEW_KINGDOMS);
+
+        outbox.register(consumer(NEW_KINGDOMS, CaptureResult.ready(Map.of())));
+        assertTrue(outbox.registration(OLD_KINGDOMS).isPresent(),
+                "an old cursor still holding an unacknowledged entry is not erased to tidy the list");
+        assertEquals(0L, outbox.registration(OLD_KINGDOMS).orElseThrow().acknowledgedThrough());
+        assertEquals(1L, outbox.registration(NEW_KINGDOMS).orElseThrow().startAfter(),
+                "the renamed consumer keeps the cursor it already had; nothing is merged or delivered twice");
+        StandingOutbox.Snapshot saved = outbox.snapshotForSave(Integer.MAX_VALUE);
+        assertEquals(1, saved.entries().size(), "the old consumer's pending entry is retained until it lapses");
+        assertEquals(0L, saved.trimmedThrough());
+    }
+
+    private static StandingConsumer consumer(ResourceLocation id, CaptureResult result) {
+        return new StandingConsumer() {
+            @Override public ResourceLocation id() { return id; }
+            @Override public CaptureResult capture(dev.otectus.mcareputation.api.StandingEnvelope envelope) {
+                return result;
+            }
+        };
+    }
+
     private static StandingConsumer consumer(CaptureResult result) {
         return new StandingConsumer() {
             @Override public ResourceLocation id() { return CONSUMER; }

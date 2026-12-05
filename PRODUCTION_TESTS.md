@@ -19,7 +19,7 @@ tested in a production-style instance — not that compilation and unit tests pa
 |---|---|---|
 | Phase 0 audit and reconciliation | ✅ | [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) |
 | MCA 7.6 / 7.7 signature parity | ✅ | `javap` over both deobf jars; every consumed signature byte-identical |
-| MCA: Reputation compiles and unit tests | ✅ | 814 tests, 0 failures, 1 intentional skip (as recorded in the 0.6.0 P7 commit) |
+| MCA: Reputation compiles and unit tests | ✅ | 930 tests, 0 failures, 1 intentional skip (`cleanTest build` 0.6.5) |
 | MCA: Quests compiles and regression suite | ✅ | all green, including the dimension-keyed title store and Journal-link packets |
 | MCA: Conversations compiles and regression suite | ✅ | all green, including the gossip merge, the standing topic, and chat-intent parity |
 | Reobfuscated jar contains no shaded companion classes | ✅ | `checkJarContents` gradle task, run as part of `build` |
@@ -276,6 +276,29 @@ baseline), to confirm optional classloading and each companion's own fallback be
 of those controls can be automated startup/contract smoke tests; reserve full gameplay sessions for the
 combinations above that exercise a changed path. Test **disabling** an installed integration separately
 from **uninstalling** it — those are different states with different retained work.
+
+## 8. 0.6.2 Townstead track
+
+Against the published Townstead 0.8.0 for Forge (`docs/TOWNSTEAD.md`; the tuple is in
+`docs/FAMILY_COMPATIBILITY.md`). Headless dedicated-server boots were run on 2026-11-01 with the final
+0.6.2 jar; everything that needs a connected player is still open.
+
+| Item | How | Status |
+|---|---|:---:|
+| Adapter binds and reports capabilities | Server with Reputation, MCA 7.7.1-beta.5, Townstead 0.8.0: the start line and `debug townstead` show api.v1 1/2 bound, five server capabilities usable, the dialogue entry unavailable with its reason | ✅ |
+| One set of subscriptions per world | `debug townstead` before and after `/reload`, and again after a restart on the same world: 5 open each time | ✅ |
+| Townstead's three definitions load | `/mcareputation validate`: 22 incident types, no problem | ✅ |
+| Switch off | Restart with `enableTownsteadIntegration=false`: the start line says Townstead's deeds are refused; the subscriptions are unaffected | ✅ |
+| Absent and unsupported paths | Forge without Townstead: "not installed". NeoForge 21.1.250 with Townstead 0.7.6: unsupported, naming the missing api.v1 class | ✅ |
+| Full suite, no ordering cycle | Quests, Conversations, Crime, Mob Compatibility, Kingdoms and Townstead together start and stop; Crime claims assault and killing | ✅ |
+| One reported building, one deed | A player reports a new building: exactly one `townstead:building_raised`, with "Helped establish the village's …" in the player's language in history and on the Standing screen, the applied delta shown (0 at the clamp), and `debug townstead` counting it applied | ⬜ |
+| Re-report, rescan, restart | The same building reported again, or rescanned after a restart: a duplicate, no second deed, no toast | ⬜ |
+| Switch refuses a real deed | With the switch off, a reported building: counted as suppressed; turning it back on pays nothing for it | ⬜ |
+| Gossip names the building | A villager tells the deed through MCA: Conversations with the building's translated name | ⬜ |
+| A removed building type | After a datapack drops the type, the deed still reads (fallback name) and nothing crashes | ⬜ |
+| Standing after Townstead's dialogue | Close a Townstead dialogue, press the Open Standing key: the screen opens on the right village; no camera or dialogue lock is left behind | ⬜ |
+| Second world in one JVM | Singleplayer: leave a Townstead world and open another; `debug townstead` shows one set of subscriptions and no counts from the first | ⬜ |
+| NeoForge with Townstead 0.8.0 | Blocked: no NeoForge Townstead 0.8.0 or MCA 7.7.37 is published | ⬜ |
 
 ## Sign-off
 

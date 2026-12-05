@@ -5,10 +5,116 @@ All notable changes to MCA: Reputation.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.5] — 2026-12-05
+
+Bug fixes across repeat credit, policy snapshots, read-only stores, client UI, and feedback, plus full compatibility with the Runecraft RPG companion stack (`MCA: Corpses`, `MCA: Mob Compatibility`, `MCA: Quests`, `MCA: Conversations`, `MCA: Crime`, `MCA: Kingdoms`, `Townstead 0.8.x`, and `Runic Skills`). Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged.
+
+### Added
+- **`enableCorpsesIntegration`** in `[integration]` (`true` by default): gates writes attributed to `mcacorpses:*`, matching the other companion toggles.
+- **Conditional companion fallback profiles** (`CompanionFallbackProfiles`): when `mcacorpses:corpse_looted` or `mcacorpses:villager_revived` incident definitions are loaded without bundled profile JSONs, fallback profiles seed automatically during reload preparation (with zero warnings or extras when `mcacorpses` is absent).
+- **`mods.toml` optional `BEFORE` dependencies** for `mcacorpses`, `mcamobcompat`, and `runicskills`, plus `ModpackCompatibilityTest` pinning `RunicSkills` API linkage, `"public"` visibility alias, `mcacorpses` fallback validation, and `mcamobcompat_hostile`.
+- **Modpack / companion tests:** added `RepeatCreditSubjectResolutionTest`, `TitleReadOnlyTest`, `StandingButtonLayoutTest`, and `ModpackCompatibilityTest`, plus new regression cases in `FeedbackMergeTest`, `SnapshotIdentityTest`, `RequestThrottleTest`, `RequestPacingTest`, `McaReputationApiTest`, and `OptionalClassloadTest`.
+
+### Changed
+- **Public visibility compatibility alias:** `IncidentVisibility` now accepts `"public"` (case-insensitive) on datapack/JSON deserialization as an alias for `"village"` while continuing to serialize as `"village"`.
+- **Hostile mob-compat proxy & FakePlayer filtering (`McaCompat`, `WitnessResolver`, `ReputationGameplayEvents`, `ReputationDeedEvents`):** excludes hostile raider persons marked with `mcamobcompat_hostile` from villager assault, killing, self-defense, witness, and rescue attribution; resolves `mcamobcompat:proxy` bridged Guard Villagers / Villager Recruits during rescue detection; filters `FakePlayer` automation actors out of crime attribution, cures, raids, PvP, login, and online reconciliation sweeps.
+- **Registry hygiene:** replaced the anonymous `static` registration initializer in `McaReputationMod` with named `COMMUNITY_ARGUMENT`.
+- **`/mcareputation validate` & `/mcareputation debug authorities`:** `validate` now validates the live profile registry bundle and includes lenient-mode sanitised profile problems from the latest reload; `debug authorities` also prints registered `CoreIncidentExemptions`.
+- **Townstead text & docs:** relaxed hardcoded `Townstead 0.8.0` wording to `Townstead 0.8` across diagnostics locales and docs to reflect `0.8.0`/`0.8.1` compatibility.
+
+### Fixed
+- **Repeat-credit first deeds & global scope (`CreditWindowTrackers`, `PlayerReputationRecord`, `ReputationService`, `ReputationDeedEvents`):** first-ever deeds for a new player or new community under `subject_limit` policies now start at ordinal `0` (`100%` credit) rather than hitting `SUBJECT_MISSING`; `PLAYER_GLOBAL` reservations verify against global pre-consumption counts across communities without false staging-mismatch errors; `subjectKey` maps companion role-family synonyms (`beneficiary` ↔ `rescued`/`cured`/villager `subject`, `client` ↔ `giver`/villager `subject`).
+- **Policy-snapshot consistency (`ReputationService`):** removed mid-transaction live `McaReputationConfig` reads from `commit`, `derive`/`applyTierTransition`/`publishReconcile`, `supersedeInternal`, `resolveWith`, `selectIncidentsWith`, `gossipStoryWith`, `villagerKnows`, `adjustBaseline`, and `importLegacyWith`.
+- **Read-only store guards:** `TitleService` (`grantVillage`, `grantGlobal`, `revoke`), `ReputationGameplayEvents.recordAssault`, and `/mcareputation` mutating commands (`add`/`set`, `incident pin`, `title`, `community decay`, `debug profilemigration run`) now refuse cleanly without mutating memory or printing false `AUDIT` success messages when loaded saved data is read-only.
+- **Feedback merging (`ReputationFeedback`):** same-tick opposite tier crossings (`stranger -> wary -> stranger`) settle cleanly to the net tier change instead of announcing phantom drops/promotions, and repeated milestone toasts within the same tick are deduplicated.
+- **Unsolicited snapshot race (`SnapshotIdentity`, `RequestThrottle`, `ClientReputationData`, `RequestPacing`, `ReputationNetwork`):** server-pushed `openScreenWithSnapshot` now drops deferred server requests and clears stale client `outstanding`/`awaiting`/`parked` request state so delayed polling replies never overwrite pushed selections.
+- **Client UI (`ReputationScreen`, `McaScreenCompat`, `ReputationClient`):** mouse wheel scrolling now captures only inside the ledger/scrollbar well; footer hides `0 of N` when `selectedCommunityIndex == -1`; the Standing button resolves the interacted villager entity directly on `InteractScreen` when exposed and avoids overlapping existing widgets.
+
+## [0.6.4] — unreleased
+
+Village names resolve from live MCA data across every write and read path instead of showing `"Village #<id>"` or raw community keys. Save format, network protocol and API generation are unchanged.
+
+### Fixed
+- Standing feedback (chat tier changes, action bar lines, and milestone toasts), the Standing screen, gossip candidates (`gossipStory`, `gossipCandidate`), raid deed subjects, and player-facing `/mcareputation` commands now resolve and cache actual MCA village names across all companion/API write paths (`record`, `deliver`, `deliverStandingEffect`, `deliverProfiled`, `recordSuperseding`, `setScore`, `addScore`, `resolve`), server-thread reads, and village renames.
+- Blank or whitespace-only village names from MCA no longer mask a cached village name; unloaded or dissolved villages retain their last known cached name and fall back to `"Village #<id>"` only when neither MCA nor cached history has a name.
+- Player-facing `/mcareputation` subcommands (`get` when empty, `history`, `add`/`set`, `title list`, `top`, `community decay`) now display the resolved village name instead of `<dimension>/<villageId>`.
+
+## [0.6.3] — unreleased
+
+The Standing button moves out from under MCA's villager information, and the latest MCA is verified. Save
+format, network protocol and API generation are unchanged.
+
+### Compatibility
+- `McaReflectProbeTest` also replays MCA 7.7.1-beta.6 and 7.7.2 (latest, 2026-12-01); every member resolves unchanged.
+
+### Changed
+- The **Standing** button on MCA's interaction screen now sits in the **bottom-left** corner by default; in the top-left
+  MCA's villager information covered it. Client setting `display.reputationButtonCorner` (`TOP_LEFT`, `TOP_RIGHT`,
+  `BOTTOM_LEFT`, `BOTTOM_RIGHT`) moves it.
+
+## [0.6.2] — unreleased
+
+Townstead 0.8.0 compatibility, first stage. Townstead already files three deeds into this mod — a
+building established, a building upgraded, a village spirit tier reached — and tells this mod's incidents
+in its own Chronicles. This release makes that partnership readable, switchable and diagnosable from this
+side without taking any of it over: Townstead keeps its producer, its projection and its political
+standing. Save format, network protocol and API generation are unchanged; nothing in an existing world is
+reset, rewritten or backfilled. The full contract, including what still needs Townstead to change, is in
+[docs/TOWNSTEAD.md](docs/TOWNSTEAD.md).
+
+### Added
+
+- **`enableTownsteadIntegration`** in `[integration]` (default on). Every write and resolution attributed
+  to the `townstead` namespace is gated by it, as the other companions' writes are by theirs. Off refuses
+  them as `DISABLED` and keeps no receipt or queue, so turning it back on pays nothing out for the time it
+  was off; standing already earned stays, and no other companion's switch is touched.
+- **An optional Townstead adapter** (`compat/townstead`). The typed half is compiled against Townstead's
+  public `api.v1` through a compile-only jar extracted from the published 0.8.0 artifact and pinned by
+  SHA-256 (`libs/api/`, `verifyTownsteadApi`, `extractTownsteadApi`); it is loaded by name only once
+  Townstead is installed, and no other class names a Townstead type. At each server start one line reports
+  what the installed Townstead offers — village queries, events, world settings, Chronicles, politics —
+  each with a reason when unusable; a Townstead without `api.v1` (0.7.x) is reported as unsupported and
+  everything else runs as before. Event subscriptions are taken per world and closed when the server
+  stops. The adapter only reads: it registers no deed producer and no Chronicle projection.
+- **`/mcareputation debug townstead`** (permission 2): versions and API generation, binding state,
+  ownership, the switches in effect, each capability with its reason, Townstead's systems in this world,
+  every Townstead write this session by outcome (applied, no public incident, duplicate, suppressed by the
+  switch, disabled, capacity, invalid, failed — a contained failure is never reported as a rejection), the
+  last accepted and last refused deed, Townstead's own building and spirit events beside the deeds
+  accepted, the village under the executor matched by exact id, and the current political and rebirth
+  policy.
+- **Readable Townstead deed lines.** Townstead's display text expects a player and a building in the
+  slots this mod fills with deed subjects, and it files no subjects, so its lines read " raised a  for the
+  village". While Townstead 0.8.0's own definitions are loaded, its three deeds are rendered from their
+  stored context instead ("Helped establish the village's Bakery"), with the building's
+  `buildingType.<id>` label resolved on each client and a readable fallback for a type a datapack has
+  removed. Under Townstead's own gossip phrases the `building` argument is that label too. The stored id
+  is never localised; a pack that overrides the definition keeps its own text.
+- `mods.toml` declares Townstead as an optional `BEFORE` companion with the family's Townstead range:
+  Townstead consumes this mod, so it orders after it, and this mod reads Townstead only once a server
+  exists.
+- **MCA 7.7.1-beta.5** joins `mca_probe_versions`: it is the MCA build Townstead 0.8.0 pins.
+- Tests: the switch on every gated path; the presentation rule and every condition that retires it; the
+  intake tally; absence, Townstead without `api.v1`, a failed binding, revision 1 and 2, partial facade
+  failure, and exactly one set of subscriptions per world; `TownsteadBindingProbeTest`, which checks the
+  published Townstead jar's hash and MCA pin, that the vendored api.v1 classes are byte-identical to the
+  release, and that every api.v1 member the adapter links resolves against it; and isolation checks that
+  only `compat/townstead/v1` names a Townstead type and that the adapter names no client class.
+
+### Not in this release
+
+These need Townstead to publish a contract first (docs/TOWNSTEAD.md lists them): verified contributor
+attribution and producer recovery for its deeds, a faithful Chronicle projection with Reputation's
+knowledge rules, credit for aid, donations, commissions and training, a political policy that drops
+Townstead's own deed points, life-scoped standing across a Townstead rebirth, and a Standing entry in
+Townstead's dialogue screen (the released screen cannot safely host one). Townstead's deed definitions
+declare no social profile, and no compatibility datapack adds one: those deeds are credited by report, and
+frozen profile evidence would carry that guess forever. A new Townstead life keeps the account's standing.
+
 ## [0.6.1] — unreleased
 
 A durable **standing journal** for companion mods that keep a political standing of their own (the
-first consumer is Ultima Kingdoms' faction layer). Every scored change to a player's local standing is
+first consumer is MCA: Kingdoms' faction layer). Every scored change to a player's local standing is
 now appended to a world-saved journal. A registered consumer reads the journal in order and
 acknowledges what it has applied, so a crash or restart cannot lose or double-count a change.
 
@@ -43,17 +149,27 @@ unchanged; every addition is additive.
   detector after a deed is attributed to a player. MCA: Crime 0.7.5 already probes for exactly this
   class (its thief-combat exemption); until now every combined start logged that the capability was
   missing. Default `PASS`, bounded and idempotent registration, throwing providers contained.
-- **`enableCrimeIntegration` and `enableUltimaKingdomsIntegration`** in `[integration]`, so writes
-  attributed to `mcacrime` and `ultima_kingdoms` can be switched off from this side like Quests' and
-  Conversations' already could.
+- **`enableCrimeIntegration` and `enableKingdomsIntegration`** in `[integration]`, so writes
+  attributed to `mcacrime` and to MCA: Kingdoms (`mcakingdoms`, or `ultima_kingdoms` from its pre-rename
+  jar) can be switched off from this side like Quests' and Conversations' already could. Earlier 0.6.1
+  builds called the Kingdoms switch `enableUltimaKingdomsIntegration` and matched only `ultima_kingdoms`,
+  which stopped gating anything once Ultima Kingdoms was renamed; that name is still read, and either
+  switch off refuses.
 - **API jar read model.** `reputation/TitleScope`, `ReputationTiers`, `ReputationTierSet` and
   `ReputationTier` are now exported in the compile-only api jar: `ReputationTitleGrantedEvent#scope()`
   already returned `TitleScope`, and MCA: Quests derives its ladder answers from the tier types, so a
   consumer can now compile against the jar alone. The `apiJar` task is reproducible (no entry timestamps, fixed entry order), so a rebuild from unchanged sources yields the same hash and consumers' pins survive it.
 - **`McaReflectProbeTest`** replays the MCA binding manifest (`McaReflect.MANIFEST`) against every jar
   in `mca_probe_versions`, each in its own class loader — the same check the sibling add-ons run.
-- `mods.toml` now declares `mcacrime` and `ultima_kingdoms` as optional `BEFORE` companions (range
-  `[0,)`, never a launch blocker), so the dependency graph reads the same from either direction.
+- `mods.toml` now declares `mcacrime` and `mcakingdoms` (plus, for one release, the pre-rename
+  `ultima_kingdoms`) as optional `BEFORE` companions (range `[0,)`, never a launch blocker), so the
+  dependency graph reads the same from either direction.
+- **A renamed journal consumer resumes where it stopped.** The first registration of `mcakingdoms:factions`
+  adopts the cursor and captures of `ultima_kingdoms:factions`. When the new id already has a cursor of its
+  own, the two are not merged (that could deliver entries twice): an old cursor with nothing left to
+  acknowledge is forgotten, and one still holding unacknowledged entries is kept with a warning, so pending
+  history is never erased just to tidy the consumer list; it lapses under the retention bound (reported as
+  a gap) or an operator forgets it.
 
 ### Fixed
 

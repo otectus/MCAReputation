@@ -13,7 +13,7 @@ when the tuple was verified.
 2. Companion ranges carry a lower bound only. Forge enforces an optional range whenever the companion is
    present, and every binding probes and degrades, so an upper bound can only refuse a launch. Townstead
    (third-party) is the exception: `[…,0.9)`. A binding audited for one exact release gates it at
-   runtime, not in `mods.toml`: Ultima Kingdoms declares Recruits `[1.15.2,)` and its mixin plugin and
+   runtime, not in `mods.toml`: MCA: Kingdoms declares Recruits `[1.15.2,)` and its mixin plugin and
    adapters stay off for any other version (`ModsTomlRangesTest` rejects an exact pin).
 3. Sibling APIs are consumed through vendored, hash-pinned compile-only jars (`libs/api/`,
    `gradle/sibling-apis.properties`, `verifySiblingApis`); adapters live in one package per sibling,
@@ -26,18 +26,140 @@ when the tuple was verified.
    `7.7.36-beta.3`. The Quests port probes `7.7.22` and `7.7.36-beta.3` although it admits `[7.7,8)`, and
    the Conversations port probes `7.7.33` and `7.7.36-beta.3` for `[7.7.13,8)`; widening both to the
    five-build list is still open. The Reputation port keeps its audited-member binding instead.
+   Since 0.6.2 MCA: Reputation's Forge fleet also replays `7.7.1-beta.5`, the build Townstead 0.8.0 pins
+   (its mods.toml admits exactly that release), so a combined server runs a probed MCA; the other add-ons
+   have not added it yet.
 5. Every consumer of MCA: Reputation drift-checks its capability strings at startup.
 6. Load order runs from provider to consumer: MCA, then MCA: Reputation, then MCA: Quests, MCA:
-   Conversations, MCA: Crime and MCA: Mob Compatibility, then Ultima Kingdoms. A mod declares a
+   Conversations, MCA: Crime and MCA: Mob Compatibility, then MCA: Kingdoms (mod id `mcakingdoms`; it was
+   Ultima Kingdoms, `ultima_kingdoms`, until its 0.1.1 rename, and companions declare both ids for one
+   release). A mod declares a
    companion it reads at setup `AFTER` and a companion that consumes it `BEFORE` (or `NONE`). Two mods
    that each declare the other `AFTER` form a cycle Forge's mod sorter refuses ("Mod Sorting failed.
    Detected Cycles"), and a server with both installed does not start; MCA: Crime and Ultima Kingdoms
-   did exactly that until 2026-09-28. Crime's `ModsTomlOrderingTest` and Ultima's `ModsTomlRangesTest`
+   did exactly that until 2026-09-28. Crime's `ModsTomlOrderingTest` and Kingdoms' `ModsTomlRangesTest`
    pin that pair.
 7. MCA: Mob Compatibility mirrors MCA: Crime's effects from a bridged guard's hidden proxy onto the
    guard by registry id, and the ids are a contract: exactly `mcacrime:restrained` and
    `mcacrime:sand_blinded`, the effects MCA: Crime 0.7.5 registers (`effect/CrimeEffects`).
    `ProxyEffectsContractTest` pins the list; add an id only after the Crime build it targets registers it.
+8. MCA: Mob Compatibility marks the hidden MCA person of a hostile character (a Pillager's, a Witch's, an
+   Illager's) with the scoreboard tag `mcamobcompat_hostile` from 0.3.4, for as long as its body's role is
+   hostile, and links bridged guards/recruits to their hidden villager proxy with persistent UUID key
+   `mcamobcompat:proxy`. Neither mod names the other's classes: MCA: Conversations reads `mcamobcompat_hostile`
+   from 1.8.5 and never picks such a person to greet, raise topics, reply, glance, join group chat, hear a rumour,
+   signal interest, or answer emotes; MCA: Reputation honors `mcamobcompat_hostile` from 0.6.5 (excluding hostile
+   raider proxies from villager assault, killing, self-defense, witness, and rescue checks) and follows
+   `mcamobcompat:proxy` for rescue attribution. Mob Compatibility's `HostileTagContractTest`, Conversations'
+   `MobCompatPersonsTest`, and Reputation's `ModpackCompatibilityTest` pin these strings.
+
+## Verified tuple — Forge 1.20.1 (2026-12-05, MCA: Reputation 0.6.5 Runecraft RPG compatibility)
+
+MCA: Reputation `0.6.5` adds `enableCorpsesIntegration`, the `"public"` visibility alias and conditional
+`mcacorpses` fallback profiles (`CompanionFallbackProfiles`), `mcamobcompat_hostile` / `mcamobcompat:proxy`
+and `FakePlayer` guards, optional `BEFORE` dependencies for `mcacorpses`, `mcamobcompat`, and `runicskills`,
+plus fixes to repeat-credit first-deed/global/synonym handling, policy-snapshot reads, read-only guards,
+net same-tick tier feedback, snapshot push pacing, and `InteractScreen` button placement/resolution.
+
+| Component | Version / Artifact |
+|---|---|
+| MCA: Reputation | `0.6.5` (`mcareputation-0.6.5.jar`, `mcareputation-0.6.5-api.jar`) |
+| Suite jars present in Runecraft RPG instance | `mcaquests-1.9.1.jar`, `mcaconversations-1.8.5.jar`, `mcacrime-0.8.2.jar`, `mcakingdoms-0.4.1.jar`, `mcamobcompat-forge-0.3.4-1.20.1.jar`, `mcacorpses-forge-0.1.0-1.20.1.jar`, `mcaguiplus-0.1.2.jar`, `townstead-0.8.1-1.20.1.jar`, `runicskills-2.4.4.jar` |
+| Unit & compatibility checks | `test`: 930 tests, 0 failed, 1 skipped; `ModpackCompatibilityTest` pins `RunicSkills` entry points, `mcacorpses` fallback validation, `"public"` visibility alias, and `mcamobcompat_hostile` |
+
+## Verified tuple — Forge 1.20.1 (2026-11-01, MCA: Reputation 0.6.2 with Townstead 0.8.0)
+
+MCA: Reputation 0.6.2 is the first stage of the Townstead 0.8.0 plan: an optional adapter over Townstead's
+public `api.v1`, the `enableTownsteadIntegration` switch, `/mcareputation debug townstead` and readable
+Townstead deed lines; Townstead keeps its own deed producer, Chronicles projection and political standing
+(`docs/TOWNSTEAD.md`). No other add-on changed, so their jars were used as built.
+
+| Component | Version | Identity |
+|---|---|---|
+| Forge | 47.4.23 server (Reputation builds with 47.4.10; Townstead 0.8.0 needs 47.3 or later) | |
+| MCA Reborn | 7.7.1-beta.5+1.20.1 | Modrinth maven `minecraft-comes-alive-reborn` |
+| Townstead | 0.8.0+1.20.1, source tag `0.8.0` = `c0c1634c498c0cba192bd1391d1141880c8223fb` | Modrinth version `b8VnGFDu`, SHA-1 `b64727e8076259a697187662963c54e39dc5827d` |
+| MCA: Reputation | 0.6.2 (unreleased) | `build/libs/mcareputation-0.6.2.jar`, SHA-256 `6902bf9051652da4a906001df7379dabe9b5aa12ae13cc10ab4156b77ca147a1` |
+
+| Check | Result |
+|---|---|
+| `build` (`check`, `checkJarContents`, `verifyApiJar`, `verifyApiJarLinks`, `verifyApiJarLinkage`, `verifyTownsteadApi`) | passed; 908 tests, 0 failed, 1 skipped (the fixture regenerator) |
+| `McaReflectProbeTest` over the fleet, now including 7.7.1-beta.5 | every build binds; 7.7.1-beta.5 on `forge.net.conczin.mca` |
+| `TownsteadBindingProbeTest` against the published jar | SHA-1, version and MCA pin match; the vendored api.v1 jar is byte-identical to the release's api/v1 package (134 classes); all 63 linked api.v1 references resolve |
+| Dedicated server: Reputation, MCA, Townstead | binds api.v1 version 1 revision 2; village queries, events, world settings, Chronicles and politics usable; the dialogue entry unavailable with its reason; 5 subscriptions, still 5 after `/reload`; 22 incident types validate (Townstead's three included); clean stop; the same after a restart on the same world, and with `enableTownsteadIntegration=false` |
+| Dedicated server: Reputation and MCA only | `debug townstead` reports Townstead not installed; no Townstead linkage |
+| Dedicated server: Townstead and MCA only | starts and stops cleanly |
+| Dedicated server: the full suite (Quests 1.8.1, Conversations 1.8.1, Crime 0.8.0 with GeckoLib 4.8.3, Mob Compatibility 0.3.0, Kingdoms 0.3.0) with Townstead | no mod-sorting cycle (Quests, Conversations, Crime and Kingdoms declare `townstead` and `mcareputation` AFTER, Mob Compatibility declares neither, Reputation declares `townstead` BEFORE); Crime claims villager assault and killing; the adapter binds; no Reputation warning |
+
+Not run, because each needs a connected player: a reported building producing exactly one readable deed in
+the ledger, gossip and the Standing screen; the switch refusing a real Townstead deed; the Open Standing key
+after a Townstead dialogue. They are listed in `PRODUCTION_TESTS.md` §8.
+
+**NeoForge 1.21.1 is not certified.** Townstead 0.8.0 is published for Forge only (Modrinth and CurseForge,
+2026-11-01), and the MCA build it pins for NeoForge, 7.7.37, is on neither Modrinth nor Conczin's maven.
+The Reputation port carries the same 0.6.2 code, locales and tests, compiled against an api.v1 jar built from
+the pinned source commit for NeoForge; its `ForgeTreeParityTest` checks the Townstead work against this tree
+line for line, and its `docs/PORT_PARITY.md` records every difference and what cannot be run yet. Its suite
+passes (997 tests, 0 failed). On a NeoForge 21.1.250 server with MCA 7.7.36-beta.3 and the published Townstead
+0.7.6 the adapter reports Townstead as unsupported (no api.v1) and everything else runs, including the
+NeoForge Quests, Conversations, Crime and Mob Compatibility builds together with no ordering cycle.
+
+## Verified tuple — Forge 1.20.1 (2026-10-21, MCA: Crime 0.8.0)
+
+MCA: Crime 0.8.0 (released 2026-10-21) is a usability release: command targeting, the guillotine, key
+copying, every mask in every dye and in-game help. It also ships the 0.7.9 changes, which were never
+published on their own, so a 0.7.8 save migrates to Crime's world schema 18 on load. Its public API surface
+is unchanged from 0.7.8 (API version 2; `javap` of both api jars matches), so no other add-on was re-run and
+the Crime api jar the siblings vendor is unaffected.
+
+| Add-on | Version | Checks that passed |
+|---|---|---|
+| MCA: Crime | 0.8.0 | `build`: 2,922 unit tests, `bootstrapTest`, `verifySiblingApis`, `verifyApiJar`, `checkJarContents`; the MCA binding probe over the six-build fleet; `capitalsProbeTest` against MCA Capitals 1.3.6; the `tools/usability` production-server harness (Forge 47.4.23, with a restart) on MCA 7.7.1-beta.2, on 7.6.26 and beside Locks Reforged 1.7.3, and upgrades from 0.7.8 and from the 0.7.9 build; `tools/gameplay` mask client runs, two clients on one server. Results: `MCACrime/docs/0.8.0/VALIDATION.md` |
+| MCA: Crime (NeoForge 1.21.1 port) | 0.8.0 | `build` against the Reputation, Quests and Locks Reforged ports (3,008 unit tests), `runGameTestServer` (126 of 126 on MCA 7.7.36-beta.3), the MCA binding probe over five 1.21.1 builds, `capitalsProbeTest` against NeoForge MCA Capitals 1.3.5 with MCA 7.7.36-beta.3, upgrades from 0.7.8 and from the 0.7.9 build on a NeoForge 21.1.250 server, mask client runs |
+
+Townstead, Epic Fight and, on NeoForge, Locks Reforged were not run with 0.8.0: no jars of them were
+available.
+
+## Verified tuple — Forge 1.20.1 (2026-10-10, MCA: Crime 0.7.8 with MCA Capitals)
+
+MCA: Crime 0.7.8 (released 2026-10-10) adds royal decrees through MCA Capitals
+and puts its cell blocks in MCA's prison tags. Its API change is additive (API version 2), so no other
+add-on was re-run; the Crime api jar the siblings vendor is unaffected.
+
+| Add-on | Version | Checks that passed |
+|---|---|---|
+| MCA: Crime | 0.7.8 | `build`: unit suite, `verifySiblingApis`, `verifyApiJar`, `checkJarContents`; `capitalsProbeTest` against MCA Capitals 1.3.7, 1.3.6 and 1.3.5 (paired with MCA 7.7.1-beta.2); the `tools/capitals` production-server harness (Forge 47.4.23, with a restart) on MCA 7.7.1-beta.2 with each of those Capitals builds and without Capitals, and on MCA 7.6.20 without it. Results: `MCACrime/docs/0.7.8/VALIDATION.md` |
+| MCA: Crime (NeoForge 1.21.1 port) | 0.7.8 | `build`, `capitalsProbeTest` against NeoForge MCA Capitals 1.3.5 with MCA 7.7.36-beta.3, `runGameTestServer` (Blueprint prisons on MCA 7.7.36) |
+
+MCA Capitals pins MCA itself (Forge 1.3.x `[7.7.1-alpha.2,7.7.1)`, NeoForge 1.3.5 `[7.7.35-beta.3,7.8.0)`),
+so a Forge Capitals server always runs one of the 7.7.1 builds of the Forge probe fleet. MCA: Crime declares
+`mcacapitals` optional, `[0,)`, `AFTER`; Capitals declares nothing about the family, so there is no cycle.
+
+## Verified tuple — Forge 1.20.1 (2026-10-01, MCA: Kingdoms rename)
+
+Ultima Kingdoms became **MCA: Kingdoms** (mod id `mcakingdoms`, API package `dev.otectus.mcakingdoms.api`).
+Every companion now binds the new id, and the old one for one release; the versions are unchanged from the
+tuples below. MCA: Mob Compatibility does not touch Kingdoms and was not re-run.
+
+| Add-on | Version | Checks that passed |
+|---|---|---|
+| MCA: Reputation | 0.6.1 (unreleased) | `check`: 862 tests, 0 failed, 1 skipped |
+| MCA: Quests | 1.7.1 (unreleased) | `check`: 1,518 tests, 0 failed, 16 skipped |
+| MCA: Crime | 0.7.5 (unreleased) | `check`: 2,670 tests, 0 failed, 19 skipped |
+| MCA: Conversations | 1.8.0 (branch) | `check`: 1,745 tests, 0 failed, 6 skipped; `verifyGeneratedConversationContent`, `verifyVoiceOverlays` |
+| MCA: Kingdoms | 0.1.1 (unreleased) | `check`: 151 tests, 0 failed, 1 skipped; `runGameTestServer`: 47 of 47 |
+
+The NeoForge 1.21.1 ports mirror the companion side: `check` passed for Quests (1,551 tests), Reputation
+(937), Conversations (1,789, plus both content verifiers) and Crime (2,689), each with 0 failures.
+
+**Packaged dedicated servers** (Forge 47.4.23) with the rebuilt jars passed MCA: Kingdoms' acceptance phases
+`initial` (Kingdoms alone; and with Reputation, MCA 7.6.26 and Architectury 9.2.14, crash replay included),
+`quests` (Quests, MCA), `r2` (Quests, Crime, MCA, Townstead 0.7.6, Patchouli 85, GeckoLib 4.8.4),
+`civic-loop` (Quests, Conversations, MCA, both with Townstead and without it) and `r4` (Recruits 1.15.2,
+Quests, Crime, MCA, Townstead). `r3` (Recruits alone) passed all five boots on its second run; the first run
+failed once at "saved native siege appears in history", which MCA: Kingdoms' `MODMAP.md` tracks as a likely
+race in the acceptance fixture. A world written by the old Ultima Kingdoms jar opened under the renamed jar
+with its data, config files and items carried over.
 
 ## Verified tuple — Forge 1.20.1 (2026-09-28, audit remediation)
 
@@ -89,9 +211,11 @@ under 1.20.1 directory names. Port suites on 2026-09-28: Quests 1,536 tests, Con
 2,664, Mob Compatibility 74 plus 31 GameTests with the NeoForge MCA: Crime jar, all with 0 failures.
 
 
-Every change above is mirrored, and every port's `build` passes (2026-09-27). Differences that are deliberate: the Reputation port stays on its 0.6.0
-line (the Forge 0.6.1 standing journal is not ported; the exemption API, switches, read-model exports and
-the Standing button fix are); the Quests and Crime ports compile sibling adapters against the sibling
+Every change above is mirrored, and every port's `build` passes (2026-09-27). The Reputation port stayed on
+its 0.6.0 line until 2026-09-30, when it took the rest of 0.6.1 — the standing journal, save format 4 and
+the 2026-09-30 audit remediation — so both Reputation branches now ship 0.6.1 at the same save format
+and bytes (its `docs/PORT_PARITY.md`; port suite 934 tests, 0 failures). Differences that are deliberate:
+the Quests and Crime ports compile sibling adapters against the sibling
 port's class output, as those builds already did, but a missing sibling is now a build failure instead of
 a silent exclusion; the Conversations port vendors the ports' api jars. The Reputation port keeps its own
 audited-member binding (`AUDITED_MEMBERS`, `McaBinaryAbiTest`) rather than the Forge probe fleet.
@@ -116,5 +240,5 @@ Still open after 2026-09-28, because each needs a connected player or a jar nobo
 contract held across a restart and failed when the board empties; profiles switched on followed by a
 `/reload`, seen in MCA: Crime's handshake line; the Reputation save staying bounded with Ultima Kingdoms
 removed; a `talk_about` quest's text in the MCA: Quests journal; chat-mode local chat during a `/reload`;
-Townstead 0.8 (`api.v1`); a Recruits release newer than 1.15.2 (none exists yet); any test task in the
-NeoForge Reputation port.
+Townstead 0.8 (`api.v1`); a Recruits release newer than 1.15.2 (none exists yet). (The NeoForge
+Reputation port's own suite has since run: 934 tests, 0 failures, on 2026-09-30.)

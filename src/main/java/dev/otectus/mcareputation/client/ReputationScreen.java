@@ -830,7 +830,7 @@ public final class ReputationScreen extends Screen {
             label = Component.translatable("mcareputation.screen.page",
                     ClientReputationData.page() + 1, ClientReputationData.pageCount(),
                     ClientReputationData.totalCommunities());
-        } else if (communities.size() > 1) {
+        } else if (communities.size() > 1 && selectedCommunityIndex != SelectorMath.NOT_IN_LIST) {
             label = Component.translatable("mcareputation.screen.community_index",
                     selectedCommunityIndex + 1, communities.size());
         } else {
@@ -854,7 +854,8 @@ public final class ReputationScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (mouseY >= listTop && mouseY <= listBottom) {
+        if (hasWell && mouseX >= wellLeft && mouseX <= grooveX + SCROLL_CHANNEL
+                && mouseY >= listTop && mouseY <= listBottom) {
             scroll = ScrollMath.clampScroll(scroll - delta * LINE * 2, contentHeight,
                     listBottom - listTop);
             return true;

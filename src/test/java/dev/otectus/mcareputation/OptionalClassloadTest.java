@@ -149,6 +149,79 @@ class OptionalClassloadTest {
                 + String.join("\n  ", offenders));
     }
 
+    /** Townstead's api.v1 package root, in constant-pool form. */
+    private static final String TOWNSTEAD = "com/aetherianartificer/";
+
+    /** The one package allowed to name a Townstead type: the typed adapter, loaded by name. */
+    private static final String TOWNSTEAD_ADAPTER = "dev/otectus/mcareputation/compat/townstead/v1/";
+
+    /**
+     * Townstead is optional, so its types stay inside {@code compat/townstead/v1}: that package is loaded by
+     * name only after Townstead is known to be installed. A Townstead type anywhere else — a static field,
+     * a packet, a public signature, the bridge itself — would make that class unloadable without Townstead.
+     */
+    @Test
+    void onlyTheTownsteadAdapterNamesATownsteadType() throws IOException {
+        Path classes = compiledClasses();
+        List<String> offenders = new ArrayList<>();
+        int adapterClasses = 0;
+        try (Stream<Path> files = Files.walk(classes)) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
+                String relative = classes.relativize(file).toString().replace('\\', '/');
+                String content = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
+                if (relative.startsWith(TOWNSTEAD_ADAPTER)) {
+                    adapterClasses++;
+                    continue;
+                }
+                if (content.contains(TOWNSTEAD)) {
+                    offenders.add(relative);
+                }
+            }
+        }
+        assertTrue(adapterClasses > 0, "the Townstead adapter was not compiled; this check would pass vacuously");
+        assertTrue(offenders.isEmpty(), () -> "Townstead types outside compat/townstead/v1:\n  "
+                + String.join("\n  ", offenders));
+    }
+
+    /**
+     * The Townstead adapter runs on dedicated servers, so neither it nor its common half may name a
+     * Minecraft client class; a client-only probe would belong in the client package.
+     */
+    @Test
+    void theTownsteadAdapterNamesNoClientClass() throws IOException {
+        Path root = compiledClasses().resolve("dev/otectus/mcareputation/compat/townstead");
+        List<String> offenders = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(root)) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
+                String content = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
+                if (content.contains("net/minecraft/client/") || content.contains("mcareputation/client/")
+                        || content.contains("townstead/api/v1/client/")) {
+                    offenders.add(root.relativize(file).toString());
+                }
+            }
+        }
+        assertTrue(offenders.isEmpty(), () -> "client classes named by the Townstead adapter:\n  "
+                + String.join("\n  ", offenders));
+    }
+
+    /**
+     * Townstead consumes this mod, so it is ordered BEFORE and never AFTER: if Townstead ever declares
+     * this mod AFTER on its side, the pair still forms no cycle. Optional, never a launch requirement.
+     */
+    @Test
+    void modsTomlDeclaresTownsteadOptionalAndBefore() throws IOException {
+        try (InputStream in = getClass().getResourceAsStream("/META-INF/mods.toml")) {
+            assertNotNull(in, "mods.toml missing from the built resources");
+            String toml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            int start = toml.indexOf("modId=\"townstead\"");
+            assertTrue(start >= 0, "townstead dependency entry missing");
+            String block = toml.substring(start, Math.min(toml.length(), start + 200));
+            assertTrue(block.contains("mandatory=false"), "Townstead must stay optional");
+            assertTrue(block.contains("ordering=\"BEFORE\""), "Townstead consumes this mod; order it BEFORE");
+            assertTrue(!block.contains("${"), "the Townstead range must be expanded from gradle.properties");
+        }
+    }
+
     @Test
     void modsTomlDeclaresBothCompanionsAsOptional() throws IOException {
         try (InputStream in = getClass().getResourceAsStream("/META-INF/mods.toml")) {
@@ -156,6 +229,9 @@ class OptionalClassloadTest {
             String toml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             assertTrue(toml.contains("modId=\"mcaquests\""), "mcaquests dependency entry missing");
             assertTrue(toml.contains("modId=\"mcaconversations\""), "mcaconversations dependency entry missing");
+            assertTrue(toml.contains("modId=\"mcacorpses\""), "mcacorpses dependency entry missing");
+            assertTrue(toml.contains("modId=\"mcamobcompat\""), "mcamobcompat dependency entry missing");
+            assertTrue(toml.contains("modId=\"runicskills\""), "runicskills dependency entry missing");
             assertTrue(toml.contains("modId=\"mca\""), "the mandatory MCA dependency is missing");
             // Exactly one mandatory=true block per hard dependency: forge, minecraft, mca.
             long mandatory = toml.lines().filter(line -> line.trim().equals("mandatory=true")).count();

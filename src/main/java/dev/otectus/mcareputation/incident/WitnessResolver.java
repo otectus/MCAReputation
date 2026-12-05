@@ -55,7 +55,7 @@ public final class WitnessResolver {
 
         // The victim of a survivable assault is the one witness who cannot be blocked, distracted, or
         // out of range.
-        if (victim != null && victimSurvives && McaCompat.isLivingMcaVillager(victim)) {
+        if (victim != null && victimSurvives && McaCompat.isLivingSocialMcaVillager(victim)) {
             witnesses.add(victim.getUUID());
         }
 
@@ -69,7 +69,7 @@ public final class WitnessResolver {
         List<Entity> candidates;
         try {
             candidates = new ArrayList<>(level.getEntities((Entity) null, box, entity ->
-                    McaCompat.isLivingMcaVillager(entity)
+                    McaCompat.isLivingSocialMcaVillager(entity)
                             && !entity.getUUID().equals(actorId)
                             && !entity.getUUID().equals(victimId)));
         } catch (Throwable t) {

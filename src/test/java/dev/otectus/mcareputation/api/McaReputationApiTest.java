@@ -27,6 +27,7 @@ class McaReputationApiTest {
     @AfterEach
     void tearDown() {
         McaReputationConfig.TestOverrides.reset();
+        dev.otectus.mcareputation.compat.townstead.TownsteadIntake.clear();
     }
 
     private static ReputationRequest requestFrom(net.minecraft.resources.ResourceLocation source) {
@@ -68,6 +69,90 @@ class McaReputationApiTest {
     }
 
     @Test
+    void aDisabledKingdomsIntegrationRefusesKingdomsSourcedWritesUnderEitherLoaderId() {
+        McaReputationConfig.TestOverrides.kingdomsIntegration = false;
+        for (String namespace : List.of("mcakingdoms", "ultima_kingdoms")) {
+            ReputationResult record = McaReputationApi.record(
+                    requestFrom(new net.minecraft.resources.ResourceLocation(namespace, "mca_reputation_sync")));
+            assertFalse(record.applied(), namespace);
+            assertEquals(ReputationResult.Reason.DISABLED, record.reason(),
+                    namespace + ": MCA: Kingdoms writes under its current and pre-rename namespace share one switch");
+        }
+    }
+
+    @Test
+    void anEnabledKingdomsIntegrationPassesTheToggleGate() {
+        McaReputationConfig.TestOverrides.kingdomsIntegration = true;
+        ReputationResult record = McaReputationApi.record(
+                requestFrom(new net.minecraft.resources.ResourceLocation("mcakingdoms", "mca_reputation_sync")));
+        assertEquals(ReputationResult.Reason.ERROR, record.reason(), "past the gate, it fails only for want of a server");
+    }
+
+    private static final net.minecraft.resources.ResourceLocation TOWNSTEAD_DEEDS =
+            new net.minecraft.resources.ResourceLocation("townstead", "deeds");
+
+    @Test
+    void aDisabledTownsteadIntegrationRefusesEveryTownsteadWriteAndKeepsNothingToReplay() {
+        dev.otectus.mcareputation.compat.townstead.TownsteadIntake.clear();
+        McaReputationConfig.TestOverrides.townsteadIntegration = false;
+        try {
+            ReputationResult record = McaReputationApi.record(requestFrom(TOWNSTEAD_DEEDS));
+            assertFalse(record.applied());
+            assertEquals(ReputationResult.Reason.DISABLED, record.reason());
+
+            DeliveryOutcome delivered = McaReputationApi.deliver(new IncidentDelivery(requestFrom(TOWNSTEAD_DEEDS),
+                    "townstead", "minecraft:overworld/3:12:bakery", 1L));
+            assertEquals(ReceiptOutcome.REFUSED_DISABLED, delivered.outcome());
+            assertTrue(delivered.receipt().isEmpty(), "a suppressed deed leaves no receipt that could replay it");
+
+            assertEquals(ResolutionResult.Reason.DISABLED, McaReputationApi.resolve(null, TestFixtures.PLAYER_A,
+                    TestFixtures.OVERWORLD_3, java.util.UUID.randomUUID(), IncidentStatus.ATONED,
+                    TOWNSTEAD_DEEDS).reason(), "resolutions are gated the same way as deeds");
+            assertEquals(ResolutionResult.Reason.DISABLED, McaReputationApi.resolveBound(null,
+                    TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3, java.util.UUID.randomUUID(),
+                    IncidentStatus.ATONED, TOWNSTEAD_DEEDS, "op").reason());
+
+            dev.otectus.mcareputation.compat.townstead.TownsteadIntake.Snapshot seen =
+                    dev.otectus.mcareputation.compat.townstead.TownsteadIntake.snapshot();
+            assertEquals(2L, seen.deeds().get(
+                    dev.otectus.mcareputation.compat.townstead.TownsteadIntake.Outcome.SUPPRESSED),
+                    "the diagnostic counts what the switch refused");
+            assertEquals(2L, seen.resolutionTotal());
+        } finally {
+            dev.otectus.mcareputation.compat.townstead.TownsteadIntake.clear();
+        }
+    }
+
+    @Test
+    void theTownsteadSwitchLeavesEveryOtherCompanionAlone() {
+        McaReputationConfig.TestOverrides.townsteadIntegration = false;
+        for (net.minecraft.resources.ResourceLocation source : List.of(BuiltinIncidents.SOURCE_QUESTS,
+                BuiltinIncidents.SOURCE_CONVERSATIONS, BuiltinIncidents.SOURCE_CORE,
+                new net.minecraft.resources.ResourceLocation("mcacrime", "civic"),
+                new net.minecraft.resources.ResourceLocation("mcakingdoms", "mca_reputation_sync"))) {
+            assertEquals(ReputationResult.Reason.ERROR, McaReputationApi.record(requestFrom(source)).reason(),
+                    source + " passes the gate and fails only for want of a server");
+        }
+    }
+
+    @Test
+    void anEnabledTownsteadIntegrationPassesTheGateAndOtherSwitchesDoNotTouchIt() {
+        dev.otectus.mcareputation.compat.townstead.TownsteadIntake.clear();
+        McaReputationConfig.TestOverrides.townsteadIntegration = true;
+        McaReputationConfig.TestOverrides.questsIntegration = false;
+        McaReputationConfig.TestOverrides.crimeIntegration = false;
+        McaReputationConfig.TestOverrides.kingdomsIntegration = false;
+        try {
+            assertEquals(ReputationResult.Reason.ERROR, McaReputationApi.record(requestFrom(TOWNSTEAD_DEEDS)).reason());
+            assertEquals(1L, dev.otectus.mcareputation.compat.townstead.TownsteadIntake.snapshot().deeds().get(
+                    dev.otectus.mcareputation.compat.townstead.TownsteadIntake.Outcome.FAILED),
+                    "a contained failure is reported as one, not as a rejection");
+        } finally {
+            dev.otectus.mcareputation.compat.townstead.TownsteadIntake.clear();
+        }
+    }
+
+    @Test
     void coreAndThirdPartySourcesAreNeverGatedByTheIntegrationToggles() {
         McaReputationConfig.TestOverrides.questsIntegration = false;
         McaReputationConfig.TestOverrides.conversationsIntegration = false;
@@ -76,5 +161,14 @@ class McaReputationApiTest {
         ReputationResult record = McaReputationApi.record(requestFrom(BuiltinIncidents.SOURCE_CORE));
         assertFalse(record.applied());
         assertEquals(ReputationResult.Reason.ERROR, record.reason());
+    }
+
+    @Test
+    void aDisabledCorpsesIntegrationRefusesCorpsesSourcedWrites() {
+        McaReputationConfig.TestOverrides.corpsesIntegration = false;
+        ReputationResult record = McaReputationApi.record(
+                requestFrom(new net.minecraft.resources.ResourceLocation("mcacorpses", "corpses")));
+        assertFalse(record.applied());
+        assertEquals(ReputationResult.Reason.DISABLED, record.reason());
     }
 }

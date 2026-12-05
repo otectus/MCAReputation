@@ -6,6 +6,7 @@ import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.compat.McaScreenCompat;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -21,6 +22,8 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
@@ -122,8 +125,9 @@ public final class ReputationClient {
      * drift against (§11). MCA's {@code InteractScreen} chains {@code super.render} and
      * {@code super.mouseClicked}, so a vanilla widget added this way renders and responds normally.
      *
-     * <p>The button is placed in the screen's own top-left margin and its width is clamped to the
-     * available space, so it stays reachable at small GUI scales instead of running off the edge.
+     * <p>The button is placed in the corner {@code reputationButtonCorner} names (bottom-left by default since
+     * 0.6.3: MCA draws the villager's information in the top-left, which covered it), 4 px from the edges, and its
+     * width is clamped to the available space, so it stays reachable at small GUI scales instead of running off the edge.
      */
     @SubscribeEvent
     public static void onScreenInit(ScreenEvent.Init.Post event) {
@@ -135,14 +139,93 @@ public final class ReputationClient {
             return;
         }
         int buttonWidth = Math.min(70, Math.max(48, screen.width / 6));
+        int buttonHeight = 18;
+        int margin = 4;
+        int[] at = resolveButtonPosition(McaReputationConfig.reputationButtonCorner(),
+                screen.width, screen.height, buttonWidth, buttonHeight, margin,
+                occupiedWidgetRects(screen, null));
         Button standing = Button.builder(Component.translatable("mcareputation.button.standing"),
                         button -> openFromInteraction(screen))
-                .bounds(4, 4, buttonWidth, 18)
+                .bounds(at[0], at[1], buttonWidth, buttonHeight)
                 .tooltip(net.minecraft.client.gui.components.Tooltip.create(
                         Component.translatable("mcareputation.button.standing.tooltip")))
                 .build();
         event.addListener(standing);
         STANDING_BUTTONS.put(screen, standing);
+    }
+
+    /**
+     * Resolves a non-overlapping position near the preferred corner before trying fallback slots
+     * along the same edge or other corners, returning {@code preferred.place(...)} if crowded.
+     */
+    static int[] resolveButtonPosition(McaReputationConfig.ButtonCorner preferred,
+                                       int screenWidth, int screenHeight,
+                                       int buttonWidth, int buttonHeight, int margin,
+                                       List<int[]> occupiedRects) {
+        int[] base = preferred.place(screenWidth, screenHeight, buttonWidth, buttonHeight, margin);
+        if (occupiedRects == null || occupiedRects.isEmpty()) {
+            return base;
+        }
+        int stepY = buttonHeight + margin;
+        int stepX = buttonWidth + margin;
+        boolean top = preferred == McaReputationConfig.ButtonCorner.TOP_LEFT
+                || preferred == McaReputationConfig.ButtonCorner.TOP_RIGHT;
+        boolean left = preferred == McaReputationConfig.ButtonCorner.TOP_LEFT
+                || preferred == McaReputationConfig.ButtonCorner.BOTTOM_LEFT;
+        int dirY = top ? 1 : -1;
+        int dirX = left ? 1 : -1;
+
+        for (int i = 0; i <= 4; i++) {
+            int y = base[1] + i * dirY * stepY;
+            if (fits(base[0], y, buttonWidth, buttonHeight, screenWidth, screenHeight)
+                    && !overlapsAny(base[0], y, buttonWidth, buttonHeight, occupiedRects)) {
+                return new int[] {base[0], y};
+            }
+        }
+        for (int i = 1; i <= 2; i++) {
+            int x = base[0] + i * dirX * stepX;
+            if (fits(x, base[1], buttonWidth, buttonHeight, screenWidth, screenHeight)
+                    && !overlapsAny(x, base[1], buttonWidth, buttonHeight, occupiedRects)) {
+                return new int[] {x, base[1]};
+            }
+        }
+        for (McaReputationConfig.ButtonCorner corner : McaReputationConfig.ButtonCorner.values()) {
+            if (corner == preferred) {
+                continue;
+            }
+            int[] candidate = corner.place(screenWidth, screenHeight, buttonWidth, buttonHeight, margin);
+            if (!overlapsAny(candidate[0], candidate[1], buttonWidth, buttonHeight, occupiedRects)) {
+                return candidate;
+            }
+        }
+        return base;
+    }
+
+    private static boolean fits(int x, int y, int width, int height, int screenWidth, int screenHeight) {
+        return x >= 0 && y >= 0 && x + width <= screenWidth && y + height <= screenHeight;
+    }
+
+    private static boolean overlapsAny(int x, int y, int width, int height, List<int[]> occupiedRects) {
+        for (int[] rect : occupiedRects) {
+            if (rect == null || rect.length < 4 || rect[2] <= 0 || rect[3] <= 0) {
+                continue;
+            }
+            if (x < rect[0] + rect[2] && x + width > rect[0]
+                    && y < rect[1] + rect[3] && y + height > rect[1]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<int[]> occupiedWidgetRects(Screen screen, Button exclude) {
+        List<int[]> rects = new ArrayList<>();
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof AbstractWidget widget && widget != exclude && widget.visible) {
+                rects.add(new int[] {widget.getX(), widget.getY(), widget.getWidth(), widget.getHeight()});
+            }
+        }
+        return rects;
     }
 
     /**
@@ -176,6 +259,11 @@ public final class ReputationClient {
             return;
         }
         try {
+            int[] at = resolveButtonPosition(McaReputationConfig.reputationButtonCorner(),
+                    screen.width, screen.height, standing.getWidth(), standing.getHeight(), 4,
+                    occupiedWidgetRects(screen, standing));
+            standing.setX(at[0]);
+            standing.setY(at[1]);
             if (addRenderableWidget == null) {
                 addRenderableWidget = ObfuscationReflectionHelper.findMethod(Screen.class, "m_142416_",
                         GuiEventListener.class);
@@ -189,7 +277,8 @@ public final class ReputationClient {
     }
 
     private static void openFromInteraction(Screen parent) {
-        ClientReputationData.request(contextEntityId(), Optional.empty());
+        int entityId = McaScreenCompat.villagerEntityId(parent).orElseGet(ReputationClient::contextEntityId);
+        ClientReputationData.request(entityId, Optional.empty());
         Minecraft.getInstance().setScreen(new ReputationScreen(parent));
     }
 

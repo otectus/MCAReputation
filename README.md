@@ -10,7 +10,7 @@ and word gets around about that too.
 - **Requires** MCA Reborn 7.6–7.7 (development currently pins `mca_version=7.7.1-alpha.2+1.20.1`; the
   built-jar runtime gates in [PRODUCTION_TESTS.md](PRODUCTION_TESTS.md) establish compatibility, and this
   release's runtime certification is pending)
-- **Optional companions** MCA: Quests, MCA: Conversations, MCA: Crime
+- **Optional companions** MCA: Quests, MCA: Conversations, MCA: Crime, MCA: Kingdoms, MCA: Mob Compatibility, MCA: Corpses, Townstead 0.8.x, Runic Skills
 - **Licence** GPL-3.0-only
 
 ---
@@ -60,10 +60,13 @@ Each add-on works alone, and any combination works. Installing more of them clos
 | **+ MCA: Quests** | Quests, projects, and situations move standing per participant; the Journal shows the same numbers; restitution quests can resolve a deed |
 | **+ MCA: Conversations** | Villagers factor standing into trust and respect checks, and tell each other about your deeds in their own voice |
 | **+ MCA: Crime** | Can register as a core-incident authority for villager assault and killing through `McaReputationApi.registerCoreIncidentAuthority`; which kinds it actually claims depends on the Crime version installed and the `coreAuthorityUndeclaredKinds` setting |
-| **All four** | A promise in conversation becomes a quest, the quest becomes a public deed, the deed becomes a story, and the story unlocks the next piece of work |
+| **+ MCA: Kingdoms / Mob Compatibility / Corpses / Runic Skills** | Faction standing sync (`mcakingdoms`), hostile raider proxy exclusion (`mcamobcompat_hostile`) & guard/recruit rescue attribution (`mcamobcompat:proxy`), corpse loot / villager revival deeds (`mcacorpses`, gated by `enableCorpsesIntegration`), and skill XP / standing progression hooks (`runicskills`) |
+| **All of the above** | A promise in conversation becomes a quest, the quest becomes a public deed, the deed becomes a story, and the story unlocks the next piece of work |
+| **+ Townstead 0.8** (third-party) | Townstead files its own deeds here — a building established, a building upgraded, a village spirit milestone — and tells this mod's incidents in its Chronicles. This mod renders those deeds as readable lines, gates them with `enableTownsteadIntegration`, and reports what Townstead's public API offers in `/mcareputation debug townstead`. What still needs Townstead to change is listed in [docs/TOWNSTEAD.md](docs/TOWNSTEAD.md) |
 
 Quests, Conversations and Crime each ship their own optional bridge. Nothing here depends on any of them
-at compile time, and removing any one of them leaves the others working.
+at compile time, and removing any one of them leaves the others working. Townstead is reached only through
+its public `api.v1`, by an adapter that loads only when Townstead is installed.
 
 ## Seeing your standing
 
@@ -153,6 +156,7 @@ needs permission level 2, and every change is written to the server log with who
 /mcareputation debug receipts <player> [community]     delivery receipts recorded for a player
 /mcareputation debug supersede <player> <community>    every incident folded into another, and by what
 /mcareputation debug quarantine                        malformed save entries and read-only status
+/mcareputation debug townstead                         what Townstead offers, what it sent, and how each write was answered
 /mcareputation debug profile <player> <community>      the profile a village holds, and why
 /mcareputation debug credit <player> <community>       repeat-credit windows, peeked without consuming
 /mcareputation debug profileincident <player> <community> <incident>   one deed's frozen evidence
@@ -198,12 +202,17 @@ it back are in **[MIGRATION.md](MIGRATION.md)**.
 
 ## Documentation
 
+Full player and server/modpack documentation lives in **[docs/README.md](docs/README.md)** — start with **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**.
+
 | File | What is in it |
 |---|---|
+| [docs/README.md](docs/README.md) | documentation hub for players, server owners, and pack makers |
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | installation across 1.20.1 Forge / 1.21.1 NeoForge / 26.2 Fabric, controls, and first 10 minutes |
 | [CONFIG.md](CONFIG.md) | every config option, default, range, and disabled behaviour |
 | [DATAPACK.md](DATAPACK.md) | incident, tier, title, facet, recognition, profile, and credit-policy schemas with examples |
 | [API.md](API.md) | the public Java API, the Forge events, threading and failure contracts |
 | [MIGRATION.md](MIGRATION.md) | legacy Quests import, removal, and rollback |
+| [docs/TOWNSTEAD.md](docs/TOWNSTEAD.md) | Townstead: what works, who owns what, political standing and rebirth, and what still needs Townstead |
 | [CHANGELOG.md](CHANGELOG.md) | release notes |
 | [PRODUCTION_TESTS.md](PRODUCTION_TESTS.md) | the verification matrix and its current status |
 | [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) | the Phase 0 audit and the reconciled design decisions |

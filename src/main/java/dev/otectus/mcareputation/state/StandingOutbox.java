@@ -49,12 +49,66 @@ public final class StandingOutbox {
     private long durableTrimmedThrough;
     private Map<ResourceLocation, ConsumerState> durableConsumers = Map.of();
 
+    /**
+     * Consumer namespaces that moved, new to old: MCA: Kingdoms polled as {@code ultima_kingdoms:*} before
+     * its 0.1.1 rename and as {@code mcakingdoms:*} after.
+     */
+    private static final Map<String, String> RENAMED_FROM = Map.of("mcakingdoms", "ultima_kingdoms");
+
     public boolean register(StandingConsumer consumer) {
         if (consumer == null || consumer.id() == null) return false;
         ResourceLocation id = consumer.id();
+        adoptRenamedConsumer(id);
         callbacks.put(id, consumer);
         consumers.computeIfAbsent(id, ignored -> new ConsumerState(currentTail()));
         return true;
+    }
+
+    /**
+     * The first registration under a renamed id takes over the old id's cursor and its captures, so the
+     * consumer resumes exactly where it stopped: nothing is skipped and nothing is delivered twice. When
+     * the new id already has a cursor of its own (it registered while the old one sat idle), the two
+     * cursors cannot be merged without delivering something twice. An old cursor with nothing left to
+     * acknowledge is forgotten; one that still holds unacknowledged entries is kept, with a warning, so
+     * that history is not erased just to tidy the consumer list: it lapses under the retention bound like
+     * any stalled consumer (reported as a gap), or an operator forgets it. An old id that is itself live
+     * this session is left alone.
+     */
+    private void adoptRenamedConsumer(ResourceLocation id) {
+        String oldNamespace = RENAMED_FROM.get(id.getNamespace());
+        if (oldNamespace == null) return;
+        ResourceLocation old = new ResourceLocation(oldNamespace, id.getPath());
+        ConsumerState previous = consumers.get(old);
+        if (previous == null || callbacks.containsKey(old)) return;
+        if (consumers.containsKey(id)) {
+            long pending = entries.stream().filter(entry -> entry.envelope.sequence() > previous.ackThrough).count();
+            if (pending == 0) {
+                forget(old);
+                McaReputation.LOGGER.info("[MCA: Reputation] Forgot standing journal consumer {}: it was renamed to {}, "
+                        + "which already keeps its own cursor, and it had nothing left to acknowledge.", old, id);
+            } else {
+                McaReputation.LOGGER.warn("[MCA: Reputation] Standing journal consumer {} was renamed to {}, which already "
+                        + "keeps its own cursor; {} entr{} after {} that {} never acknowledged are kept, not merged, because "
+                        + "merging could deliver some twice. They lapse under the retention bound, or an operator can forget {}.",
+                        old, id, pending, pending == 1 ? "y" : "ies", previous.ackThrough, old, old);
+            }
+            return;
+        }
+        consumers.remove(old);
+        consumers.put(id, previous);
+        Long observed = observedThrough.remove(old);
+        if (observed != null) observedThrough.put(id, observed);
+        for (int i = 0; i < entries.size(); i++) {
+            Entry entry = entries.get(i);
+            CaptureResult capture = entry.captures.get(old);
+            if (capture == null || entry.captures.containsKey(id)) continue;
+            Map<ResourceLocation, CaptureResult> captures = new LinkedHashMap<>(entry.captures);
+            captures.remove(old);
+            captures.put(id, capture);
+            entries.set(i, new Entry(entry.envelope, Map.copyOf(captures)));
+        }
+        McaReputation.LOGGER.info("[MCA: Reputation] Standing journal consumer {} continues as {} (renamed); it "
+                + "resumes after entry {}.", old, id, previous.ackThrough);
     }
 
     /** Detaches the consumer for this session; its durable cursor is kept, so it resumes on re-registration. */

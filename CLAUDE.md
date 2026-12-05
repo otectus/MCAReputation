@@ -26,6 +26,10 @@ and `pack.mcmeta`. Never hard-code one elsewhere, this file included.
 - `./gradlew checkJarContents` - asserts what lands in the jar
 - `./gradlew apiJar` - builds the compile-only API jar for sibling add-ons
 - `./gradlew verifyApiJar` - asserts the API jar's shape
+- `./gradlew extractTownsteadApi` - regenerates `libs/api/townstead-api-*-v1.jar` from the published
+  Townstead jar (Modrinth maven); `verifyTownsteadApi` (before `compileJava`) checks its pinned SHA-256,
+  and `TownsteadBindingProbeTest` checks the published jar's pins and replays every api.v1 member the
+  adapter links
 
 `mca_version` in `gradle.properties` is **runtimeOnly**, for `runClient`/`runServer` only. Nothing
 compiles against MCA. Override it to exercise the other package root:
@@ -38,13 +42,16 @@ any registered content or new translatable keys.
 ```
 api, api.event, api.profile  public surface for sibling mods; keep source-compatible
 compat          the ONLY package allowed to touch MCA - McaReflect resolves it by name
+compat.townstead     optional Townstead adapter; only compat.townstead.v1 names a Townstead type
+                     (loaded by name); the bridge, intake tally and deed presentation name none
 client          client-only; common code must never import from here
 network         SimpleChannel + the five packets
 profile, credit   facet/recognition/profile/credit-policy schemas, fixed-point math, frozen
                   evidence and the observer resolver; leaves below reputation/, no imports from it
 reputation, state, incident, community, data, event, command, util   server-side logic
 ```
-`OptionalClassloadTest` enforces both isolation rules above. If it fails, the import is the bug.
+`OptionalClassloadTest` enforces the isolation rules above (MCA, client, Townstead). If it fails, the
+import is the bug.
 
 `reputation/ReputationPolicy` is an immutable snapshot of the policy-relevant COMMON config
 (`ReputationPolicy.fromConfig()`); `reputation/ServiceContext` exposes it via `policy()` and exposes
@@ -79,9 +86,21 @@ JUnit with no server, level, or registries.
   `net.conczin.mca` in 7.7.1, which crashed 0.2.0 servers. For a future MCA move, add the root to
   `McaReflect.SUPPORTED_ROOTS`; do not narrow `mca_version_range`. `McaCompat` latches itself off
   on `LinkageError`.
-- MCA: Quests / MCA: Conversations / MCA: Crime / Ultima Kingdoms are optional and never compiled
-  against. `[integration]` has a switch per companion namespace (`enableQuestsIntegration`,
-  `enableConversationsIntegration`, `enableCrimeIntegration`, `enableUltimaKingdomsIntegration`).
+- MCA: Quests / MCA: Conversations / MCA: Crime / MCA: Kingdoms / MCA: Corpses / MCA: Mob Compatibility /
+  Runic Skills are optional and never compiled against. `[integration]` has a switch per companion
+  namespace (`enableQuestsIntegration`, `enableConversationsIntegration`, `enableCrimeIntegration`,
+  `enableCorpsesIntegration`, `enableKingdomsIntegration`). Kingdoms writes under `mcakingdoms` and, from the
+  old jar, `ultima_kingdoms`; both are gated by the same switch, and the deprecated
+  `enableUltimaKingdomsIntegration` is ANDed with it for one release. `McaCompat` honours MCA: Mob
+  Compatibility's `mcamobcompat_hostile` scoreboard tag and `mcamobcompat:proxy` UUID link without naming
+  Mob Compatibility classes, `CompanionFallbackProfiles` seeds fallback profiles when `mcacorpses`
+  incidents load without bundled profile files, and `FakePlayer` actors are ignored by automatic deed
+  hooks.
+- Townstead (third-party) writes under `townstead`, gated by `enableTownsteadIntegration` (0.6.2). Its
+  three deeds are Townstead's own producer: never register a second one, never project incidents into
+  its Chronicles, and bind its public `api.v1` only - no `api.impl`, private field, mixin or reflection
+  into Townstead internals. What still needs Townstead to change is an upstream request
+  (`docs/TOWNSTEAD.md`).
 - `api/CoreIncidentExemptions` (0.6.1) is the per-incident PASS/EXEMPT registry MCA: Crime's
   `ReputationExemptionBridge` registers against; the core hooks consult it after attributing a deed to a
   player. Its feature string is `incident_exemptions_v1`.
@@ -103,7 +122,7 @@ JUnit with no server, level, or registries.
 ## Family compatibility
 
 MCA: Reputation, MCA: Quests, MCA: Crime, MCA: Conversations and MCA: Mob Compatibility are one family of
-MCA Reborn add-ons, and Ultima Kingdoms consumes their APIs. The rules below hold in every repository;
+MCA Reborn add-ons, and MCA: Kingdoms (formerly Ultima Kingdoms) consumes their APIs. The rules below hold in every repository;
 the verified companion tuple per release is kept once, in `MCAReputation/docs/FAMILY_COMPATIBILITY.md`.
 
 - **MCA Reborn is the only mandatory dependency** (`[7.6,8)`), bound by name across its four package
@@ -119,9 +138,12 @@ the verified companion tuple per release is kept once, in `MCAReputation/docs/FA
   name after `ModList.isLoaded`, and a static-link test keeps its types out of everything else.
 - **One MCA probe fleet** in every `gradle.properties`: `7.6.20`, `7.6.26`, `7.7.0-beta.2`,
   `7.7.1-alpha.2`, `7.7.1-beta.1`, `7.7.1-beta.2` (all `+1.20.1`), replayed by the binding probe test.
+  MCA: Reputation's also carries `7.7.1-beta.5`, the build Townstead 0.8.0 pins (since 0.6.2).
 - **Load order runs from provider to consumer**: MCA, then MCA: Reputation, then MCA: Quests, MCA:
-  Conversations, MCA: Crime and MCA: Mob Compatibility, then Ultima Kingdoms. Declare a companion you
+  Conversations, MCA: Crime and MCA: Mob Compatibility, then MCA: Kingdoms. Declare a companion you
   read at setup `AFTER` and one that consumes you `BEFORE`; two mods that each declare the other `AFTER`
   are a cycle Forge refuses to start with (MCA: Crime and Ultima Kingdoms were, until 2026-09-28).
+  Kingdoms' mod id is `mcakingdoms` since its 0.1.1 rename; companions declare it and, for one release,
+  the old `ultima_kingdoms` id too.
 - **MCA: Reputation's capability strings are drift-checked** by every consumer at startup, and the
   `1.21.1 Ports/` NeoForge trees mirror every change made here.

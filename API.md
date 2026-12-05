@@ -335,6 +335,12 @@ as it survives the retention horizon described below.
 `REFUSED_DISABLED` and `REFUSED_CAPACITY` are retryable and store nothing; `DUPLICATE` is reported but
 never itself stored, since the original receipt already holds the answer.
 
+Read the whole outcome, not the outer enum alone. A failure contained inside this mod before anything was
+written comes back as `REFUSED_INVALID` with `result().reason() == ERROR` and an empty `receipt()`: it is
+not a verdict on the delivery, nothing was stored, and the same operation may be retried. A persisted
+rejection of a malformed or unknown delivery is `REFUSED_INVALID` with any other reason and a stored
+receipt. (`retryable()` keeps its existing answer, `false`, for both.)
+
 `findReceipt`, `findIncident`, and `receiptFloor` are **strictly read-only**: no player record is
 created, nothing is reconciled, and no event fires. `findReceipt` tries the namespaced identity first
 and falls back to the legacy unnamespaced key, so an operation key written before receipts existed
@@ -480,7 +486,8 @@ Writes attributed to a companion by their `source` namespace honour that compani
 config toggle: with `enableQuestsIntegration=false`, an `mcaquests:*`-sourced `record`/`resolve`
 returns `DISABLED` and nothing mutates; likewise `mcaconversations:*` under
 `enableConversationsIntegration=false`, which also zeroes `getCheckBias` and empties
-`gossipCandidate`. `matches` is not gated on that switch: it evaluates the effective standing
+`gossipCandidate`, and `townstead:*` under `enableTownsteadIntegration=false` (0.6.2). A refusal stores
+no receipt, so it is never replayed when the switch comes back on. `matches` is not gated on that switch: it evaluates the effective standing
 either way, so a valid community with no record still answers from the neutral standing rather than
 failing, and an unresolvable community fails closed regardless of the toggle.
 
@@ -491,7 +498,7 @@ change.
 ### Standing journal (0.6.1)
 
 A durable, ordered journal of every scored change to a player's local standing, for a companion that
-keeps a standing of its own (Ultima Kingdoms' faction layer is the first). Every call is server-thread
+keeps a standing of its own (MCA: Kingdoms' faction layer is the first). Every call is server-thread
 only; off it, each answers empty, `INVALID` or `false`, and `unregisterStandingConsumer` does nothing.
 
 ```java
@@ -508,6 +515,11 @@ List<StandingBaseline> standingBaselines(MinecraftServer);
   cursor. It returns empty while the world's data is read-only. `unregisterStandingConsumer` detaches
   the consumer for the session only; its cursor is kept, so it resumes where it was on its next
   registration.
+- **Renamed consumers.** MCA: Kingdoms registered as `ultima_kingdoms:factions` before its 0.1.1 rename and
+  as `mcakingdoms:factions` after. The first registration of an `mcakingdoms:*` id adopts the cursor and the
+  captures of the same path under `ultima_kingdoms:*`, so the consumer resumes exactly where it stopped. If the
+  new id already has a cursor of its own, the old one is forgotten instead, since nothing will acknowledge it
+  again. An old id registered in the same session is left alone. Either way one line is logged.
 - **Capture.** Each change is offered to every registered consumer's `capture(StandingEnvelope)` as it
   is appended, and the `CaptureResult` (`READY`, `IGNORED`, `UNMAPPED` or `FAILED`, with a string
   payload) is stored with the entry for that consumer. A consumer that throws or returns null is

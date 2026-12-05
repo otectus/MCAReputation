@@ -81,6 +81,17 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
     private static final String INCIDENT_PROFILES = "mcareputation/incident_profiles";
     private static final String CREDIT_POLICIES = "mcareputation/credit_policies";
 
+    private static volatile List<ReputationContentValidator.Problem> lastSanitisedProfileProblems = List.of();
+
+    /** Profile validation problems detected on the last applied reload that required lenient sanitisation. */
+    public static List<ReputationContentValidator.Problem> lastSanitisedProfileProblems() {
+        return lastSanitisedProfileProblems;
+    }
+
+    static void resetProfileProblemsForTest() {
+        lastSanitisedProfileProblems = List.of();
+    }
+
     /** Everything parsed off-thread, before anything live is touched. */
     public record Prepared(
             Map<ResourceLocation, IncidentDefinition> incidents,
@@ -126,6 +137,7 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
         loadStrict(resourceManager, INCIDENT_PROFILES, IncidentProfileDefinition.CODEC, problems,
                 profiles::put);
         loadStrict(resourceManager, CREDIT_POLICIES, CreditPolicy.CODEC, problems, creditPolicies::put);
+        CompanionFallbackProfiles.seed(incidents, facets, creditPolicies, profiles);
 
         problems.addAll(ReputationContentValidator.validate(incidents, ladders, titles));
         ReputationContentValidator.ProfileValidation profileValidation =
@@ -173,6 +185,9 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
         Titles.replaceAll(publishable.titles());
         ProfileRegistryBundle bundle = ProfileRegistryBundle.publish(publishable.facets(),
                 publishable.recognitionLadders(), publishable.profiles(), publishable.creditPolicies());
+        lastSanitisedProfileProblems = prepared.profileValidation().requiresSanitisation()
+                ? List.copyOf(prepared.profileValidation().problems())
+                : List.of();
 
         McaReputation.LOGGER.info("[MCA: Reputation] loaded {} incident type(s), {} tier ladder(s), and "
                         + "{} title(s){}",

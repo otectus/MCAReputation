@@ -44,6 +44,7 @@ import dev.otectus.mcareputation.incident.IncidentRegistry;
 import dev.otectus.mcareputation.incident.IncidentStatus;
 import dev.otectus.mcareputation.incident.IncidentSubject;
 import dev.otectus.mcareputation.incident.IncidentVisibility;
+import dev.otectus.mcareputation.incident.SubjectKind;
 import dev.otectus.mcareputation.network.SnapshotSelection;
 import dev.otectus.mcareputation.profile.IncidentProfileDefinition;
 import dev.otectus.mcareputation.profile.IncidentProfileEvidence;
@@ -766,7 +767,8 @@ public final class ReputationService {
     private static Accepted derive(ServiceContext ctx, ReputationRequest request, StagedOperation staged) {
         @Nullable ServerPlayer player = ctx.onlinePlayer(request.playerId());
         TierOutcome tier = applyTierTransition(ctx, staged.playerRecord(), staged.community(), player,
-                staged.oldScore(), staged.newScore(), staged.evaluationTime());
+                staged.oldScore(), staged.newScore(), staged.evaluationTime(),
+                staged.policy().tierTitlesEnabled());
         IncidentRecord incident = staged.incident();
         ReputationResult result = ReputationResult.applied(incident.id(), request.community(),
                 staged.oldScore(), staged.newScore(), staged.newScore() - staged.oldScore(),
@@ -848,7 +850,8 @@ public final class ReputationService {
             return refused(request, precursor,
                     ReputationResult.rejected(ReputationResult.Reason.INVALID, request.community()));
         }
-        if (!McaReputationConfig.enabled()) {
+        ReputationPolicy policy = ctx.policy();
+        if (!policy.enabled()) {
             return refused(request, precursor,
                     ReputationResult.rejected(ReputationResult.Reason.DISABLED, request.community()));
         }
@@ -873,7 +876,6 @@ public final class ReputationService {
         // world clock; the request carries when the deed happened (§5 F10, DD4). A future occurrence
         // time is a producer clock error and clamps to now rather than banking negative age; an older
         // one is honest history and is aged below before it reaches the score.
-        ReputationPolicy policy = ctx.policy();
         long now = ctx.now();
         long occurredAt = Math.min(request.gameTime(), now);
         if (request.gameTime() > now && McaReputationConfig.debugLogging()) {
@@ -995,6 +997,7 @@ public final class ReputationService {
         // an in-memory mutation of records this transaction already holds, so a failure cannot leave
         // the ledger half written — which is the only condition under which the contained-failure log
         // line may honestly say nothing was written (§11.1).
+        CommunityMetadata freshMetadata = ctx.resolveMetadata(community, now);
         @Nullable ServerPlayer namedPlayer = ctx.onlinePlayer(request.playerId());
 
         // 10. create and store — one canonical mutation, in which the incident, the score, the caps and
@@ -1011,6 +1014,7 @@ public final class ReputationService {
         if (namedPlayer != null) {
             playerRecord.setLastKnownName(namedPlayer.getGameProfile().getName());
         }
+        applyLiveMetadata(communityRecord, freshMetadata);
         IncidentRecord incident = IncidentRecord.create(UUID.randomUUID(), request.incidentType(),
                 request.playerId(), community, occurredAt, now, request.source(), request.dedupeKey(),
                 delta, visibility, definition.severity(), request.subjects());
@@ -1029,7 +1033,7 @@ public final class ReputationService {
         // The evidence and the counter move here, in the same mutation as the incident and the score.
         // Not before — a refused operation would have spent the allowance; not after publication — a
         // synchronous listener replaying the operation would observe it unspent. Both are free credit.
-        commitProfileStaging(incident, communityRecord, profileStaging, now);
+        commitProfileStaging(playerRecord, incident, communityRecord, profileStaging, now);
         communityRecord.addIncident(incident);
         playerRecord.indexDedupe(incident);
 
@@ -1147,7 +1151,7 @@ public final class ReputationService {
                 // allowance, and the deed records honestly why it kept its whole value.
                 decision = CreditDecision.unlimited(CreditDecision.Reason.CREDIT_DISABLED);
             }
-            reservation = new PendingCreditReservation.Reserved(applicable.group(),
+            reservation = new PendingCreditReservation.Reserved(applicable.scope(), applicable.group(),
                     applicable.windowTicks(), subjectKey, subjectRequired, peeked, decision);
         }
 
@@ -1242,24 +1246,66 @@ public final class ReputationService {
             return knownPlayer
                     .map(player -> player.peekGlobalCreditWindow(policy.group(), subjectKey,
                             subjectRequired, now))
-                    .orElse(CreditWindowTrackers.CreditWindow.FIRST);
+                    .orElseGet(() -> CreditWindowTrackers.firstWindow(subjectKey, subjectRequired));
         }
         return knownCommunity
                 .map(community -> community.peekCreditWindow(policy.group(), subjectKey,
                         subjectRequired, now))
-                .orElse(CreditWindowTrackers.CreditWindow.FIRST);
+                .orElseGet(() -> CreditWindowTrackers.firstWindow(subjectKey, subjectRequired));
     }
 
     /** The subject identity a credit policy's role names, when the request carries a usable one. */
     private static Optional<String> subjectKey(ReputationRequest request, String role) {
-        for (IncidentSubject subject : request.subjects()) {
-            if (subject.hasRole(role) && subject.uuid().isPresent()) {
-                return Optional.of(subject.uuid().get().toString());
+        Optional<String> exact = firstSubjectUuid(request, subject -> subject.hasRole(role));
+        if (exact.isPresent()) {
+            return exact;
+        }
+        for (String synonym : roleSynonyms(role)) {
+            Optional<String> matched = firstSubjectUuid(request, subject -> subject.hasRole(synonym));
+            if (matched.isPresent()) {
+                return matched;
+            }
+        }
+        if (isVillagerDeedRole(role)) {
+            Optional<String> generic = firstSubjectUuid(request,
+                    subject -> subject.kind() == SubjectKind.VILLAGER
+                            && (subject.hasRole("subject") || subject.role().isEmpty()));
+            if (generic.isPresent()) {
+                return generic;
             }
         }
         // §10.2: no usable subject takes the conservative shared bucket. Never a fresh allowance, and
         // never a key derived from a display name or a quest instance id.
         return Optional.empty();
+    }
+
+    private static Optional<String> firstSubjectUuid(ReputationRequest request,
+                                                     java.util.function.Predicate<IncidentSubject> predicate) {
+        for (IncidentSubject subject : request.subjects()) {
+            if (predicate.test(subject) && subject.uuid().isPresent()) {
+                return Optional.of(subject.uuid().get().toString());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static List<String> roleSynonyms(String role) {
+        return switch (role) {
+            case "beneficiary" -> List.of("rescued", "cured");
+            case "rescued" -> List.of("beneficiary", "cured");
+            case "cured" -> List.of("beneficiary", "rescued");
+            case "client" -> List.of("giver");
+            case "giver" -> List.of("client");
+            default -> List.of();
+        };
+    }
+
+    private static boolean isVillagerDeedRole(String role) {
+        return "beneficiary".equals(role)
+                || "rescued".equals(role)
+                || "cured".equals(role)
+                || "client".equals(role)
+                || "giver".equals(role);
     }
 
     /**
@@ -1272,18 +1318,25 @@ public final class ReputationService {
      * than a data condition, and it is logged as one instead of silently changing what the deed is
      * worth after its credited quantities were already computed.
      */
-    private static void commitProfileStaging(IncidentRecord incident,
+    private static void commitProfileStaging(PlayerReputationRecord player,
+                                             IncidentRecord incident,
                                              CommunityReputationRecord community,
                                              ProfileStaging staging, long now) {
         if (staging.credit() instanceof PendingCreditReservation.Reserved reserved) {
+            CreditWindowTrackers.CreditWindow preGlobal =
+                    reserved.scope() == CreditPolicy.Scope.PLAYER_GLOBAL
+                            ? player.peekGlobalCreditWindow(reserved.group(), reserved.subjectKey(),
+                                    reserved.subjectRequired(), now)
+                            : null;
             CreditWindowTrackers.CreditWindow consumed = community.creditTrackers().consume(
                     reserved.group(), reserved.windowTicks(), reserved.subjectKey(),
                     reserved.subjectRequired(), now);
-            if (!consumed.equals(reserved.peeked())) {
+            CreditWindowTrackers.CreditWindow observed = preGlobal != null ? preGlobal : consumed;
+            if (!observed.equals(reserved.peeked())) {
                 McaReputation.LOGGER.error("[MCA: Reputation] repeat-credit reservation for group {} was "
                                 + "staged at {} and consumed at {}; the deed keeps the decision it was "
                                 + "judged by. This is a bug in the staging, not a save condition.",
-                        reserved.group(), reserved.peeked(), consumed);
+                        reserved.group(), reserved.peeked(), observed);
             }
         }
         staging.evidence().ifPresent(incident::attachProfileEvidence);
@@ -1408,8 +1461,9 @@ public final class ReputationService {
         }
         IncidentRecord precursor = maybePrecursor.orElseThrow();
 
-        int minScore = McaReputationConfig.minimumScore();
-        int maxScore = McaReputationConfig.maximumScore();
+        ReputationPolicy policy = ctx.policy();
+        int minScore = policy.minimumScore();
+        int maxScore = policy.maximumScore();
         CommunityReputationRecord communityRecord = data.player(successor.playerId())
                 .flatMap(record -> record.community(community))
                 .orElseThrow();
@@ -1454,7 +1508,7 @@ public final class ReputationService {
 
         @Nullable ServerPlayer player = ctx.onlinePlayer(successor.playerId());
         TierOutcome tier = applyTierTransition(ctx, staged.playerRecord(), communityRecord, player,
-                oldScore, newScore, now);
+                oldScore, newScore, now, staged.policy().tierTitlesEnabled());
         data.setDirty();
 
         // One publication for one encounter: the net old → new transition, cause SUPERSEDE.
@@ -1549,7 +1603,8 @@ public final class ReputationService {
                         + "refusing", source);
                 return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
             }
-            if (!McaReputationConfig.enabled()) {
+            ReputationPolicy policy = ctx.policy();
+            if (!policy.enabled()) {
                 return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
             }
             ReputationSavedData data = ctx.data();
@@ -1574,8 +1629,8 @@ public final class ReputationService {
             IncidentRecord incident = maybeIncident.get();
             IncidentDefinition definition = IncidentRegistry.getOrUnknown(incident.type());
 
-            int minScore = McaReputationConfig.minimumScore();
-            int maxScore = McaReputationConfig.maximumScore();
+            int minScore = policy.minimumScore();
+            int maxScore = policy.maximumScore();
             // Freeze-respecting: while frozen this only skips the clock forward, so a permitted
             // explicit resolution still softens the incident but never runs hidden decay first
             // (§5 F07).
@@ -1599,7 +1654,8 @@ public final class ReputationService {
             @Nullable ServerPlayer player = ctx.onlinePlayer(playerId);
             PlayerReputationRecord playerRecord = data.getOrCreatePlayer(playerId);
             TierOutcome tier = applyTierTransition(ctx, playerRecord, communityRecord, player,
-                    oldScore, newScore, gameTime);
+                    oldScore, newScore, gameTime, policy.tierTitlesEnabled());
+            applyLiveMetadata(communityRecord, ctx.resolveMetadata(community, gameTime));
             data.setDirty();
 
             ReputationIncidentView view = ReputationIncidentView.of(incident, gameTime);
@@ -1706,8 +1762,9 @@ public final class ReputationService {
         List<ReputationIncidentView> candidates =
                 recentIncidentsWith(ctx, playerId, community, Integer.MAX_VALUE, gameTime);
         if (query.knownToSpeaker()) {
-            int min = McaReputationConfig.minRumorDelayTicks();
-            int max = McaReputationConfig.maxRumorDelayTicks();
+            ReputationPolicy policy = ctx.policy();
+            int min = policy.minRumorDelayTicks();
+            int max = policy.maxRumorDelayTicks();
             candidates = candidates.stream()
                     .filter(view -> incidentWith(ctx, playerId, community, view.id())
                             .map(record -> AwarenessResolver.knows(record, speaker.speakerId(),
@@ -1891,9 +1948,10 @@ public final class ReputationService {
             return Optional.empty();
         }
         CommunityReputationRecord communityRecord = maybeCommunity.get();
-        CommunityMetadata metadata = communityRecord.metadata();
-        int minDelay = McaReputationConfig.minRumorDelayTicks();
-        int maxDelay = McaReputationConfig.maxRumorDelayTicks();
+        CommunityMetadata metadata = currentMetadata(ctx, ctx.data(), communityRecord, gameTime);
+        ReputationPolicy policy = ctx.policy();
+        int minDelay = policy.minRumorDelayTicks();
+        int maxDelay = policy.maxRumorDelayTicks();
 
         for (IncidentRecord incident : communityRecord.incidentsNewestFirst()) {
             IncidentDefinition definition = IncidentRegistry.getOrUnknown(incident.type());
@@ -1974,11 +2032,13 @@ public final class ReputationService {
                     ReconciliationService.reconcile(ctx, data, playerId, community, gameTime,
                             ChangeCause.DECAY, ReconciliationService.Intent.QUERY));
         }
-        return Optional.of(buildSnapshot(playerRecord, communityRecord, gameTime));
+        CommunityMetadata metadata = currentMetadata(ctx, data, communityRecord, gameTime);
+        return Optional.of(buildSnapshot(playerRecord, communityRecord, metadata, gameTime));
     }
 
     private static ReputationSnapshot buildSnapshot(PlayerReputationRecord playerRecord,
-                                                    CommunityReputationRecord communityRecord, long gameTime) {
+                                                    CommunityReputationRecord communityRecord,
+                                                    CommunityMetadata metadata, long gameTime) {
         ReputationTierSet ladder = ReputationTiers.getDefault();
         int score = communityRecord.score();
         List<ReputationIncidentView> views = ledger(communityRecord).stream()
@@ -1986,7 +2046,7 @@ public final class ReputationService {
                 .toList();
         return new ReputationSnapshot(
                 communityRecord.key(),
-                communityRecord.metadata(),
+                metadata,
                 score,
                 communityRecord.baseline(),
                 ReputationTiers.DEFAULT_ID,
@@ -2025,7 +2085,8 @@ public final class ReputationService {
         }
         List<ReputationSnapshot> out = new ArrayList<>();
         for (CommunityReputationRecord community : playerRecord.communitiesByStanding()) {
-            out.add(buildSnapshot(playerRecord, community, gameTime));
+            CommunityMetadata metadata = currentMetadata(ctx, data, community, gameTime);
+            out.add(buildSnapshot(playerRecord, community, metadata, gameTime));
         }
         return out;
     }
@@ -2122,10 +2183,13 @@ public final class ReputationService {
     /** Whether a villager knows about an incident (§19.3). Reputation's half of the gossip contract. */
     public static boolean villagerKnows(MinecraftServer server, UUID playerId, CommunityKey community,
                                         UUID incidentId, UUID villagerUuid, boolean resident, long gameTime) {
-        return incident(server, playerId, community, incidentId)
-                .map(incident -> AwarenessResolver.knows(incident, villagerUuid, resident, gameTime,
-                        McaReputationConfig.minRumorDelayTicks(), McaReputationConfig.maxRumorDelayTicks()))
-                .orElse(false);
+        Optional<IncidentRecord> found = incident(server, playerId, community, incidentId);
+        if (found.isEmpty()) {
+            return false;
+        }
+        ReputationPolicy policy = ServiceContext.of(server).policy();
+        return AwarenessResolver.knows(found.get(), villagerUuid, resident, gameTime,
+                policy.minRumorDelayTicks(), policy.maxRumorDelayTicks());
     }
 
     // ------------------------------------------------------------------
@@ -2159,8 +2223,9 @@ public final class ReputationService {
             if (!ctx.isServerThread()) {
                 return ReputationResult.rejected(ReputationResult.Reason.INVALID, community);
             }
-            int minScore = McaReputationConfig.minimumScore();
-            int maxScore = McaReputationConfig.maximumScore();
+            ReputationPolicy policy = ctx.policy();
+            int minScore = policy.minimumScore();
+            int maxScore = policy.maximumScore();
             ReputationSavedData data = ctx.data();
             if (!data.writable()) {
                 // I14, before getOrCreatePlayer: an administrative set/add used to be applied in
@@ -2195,7 +2260,8 @@ public final class ReputationService {
 
             @Nullable ServerPlayer player = ctx.onlinePlayer(playerId);
             TierOutcome tier = applyTierTransition(ctx, playerRecord, communityRecord, player,
-                    oldScore, newScore, gameTime);
+                    oldScore, newScore, gameTime, policy.tierTitlesEnabled());
+            applyLiveMetadata(communityRecord, ctx.resolveMetadata(community, gameTime));
             data.setDirty();
 
             publishStandingChange(ctx,
@@ -2228,6 +2294,9 @@ public final class ReputationService {
     static void cacheCommunityMetadataWith(ServiceContext ctx, UUID playerId, CommunityKey community,
                                            CommunityMetadata metadata) {
         ReputationSavedData data = ctx.data();
+        if (!data.writable()) {
+            return;
+        }
         data.player(playerId).flatMap(record -> record.community(community)).ifPresent(record -> {
             CommunityMetadata merged = record.metadata()
                     .refreshed(metadata.name(), metadata.center(), metadata.lastResolvedGameTime());
@@ -2236,6 +2305,103 @@ public final class ReputationService {
                 data.setDirty();
             }
         });
+    }
+
+    private static boolean applyLiveMetadata(CommunityReputationRecord communityRecord,
+                                             CommunityMetadata fresh) {
+        if (fresh == null || fresh.equals(CommunityMetadata.EMPTY)) {
+            return false;
+        }
+        CommunityMetadata merged = communityRecord.metadata()
+                .refreshed(fresh.name(), fresh.center(), fresh.lastResolvedGameTime());
+        if (!merged.equals(communityRecord.metadata())) {
+            communityRecord.setMetadata(merged);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Resolves up-to-date metadata for an existing community record (§12.3): live MCA values first
+     * (persisted back onto the record when on the server thread and the store is writable), then this
+     * record's cached metadata, then any other player's cached name for the same dissolved village
+     * without mutating this record.
+     */
+    static CommunityMetadata currentMetadata(ServiceContext ctx, ReputationSavedData data,
+                                             CommunityReputationRecord communityRecord, long gameTime) {
+        CommunityMetadata cached = communityRecord.metadata();
+        if (!ctx.isServerThread()) {
+            return cached;
+        }
+        CommunityMetadata fresh = ctx.resolveMetadata(communityRecord.key(), gameTime);
+        if (!fresh.equals(CommunityMetadata.EMPTY)) {
+            CommunityMetadata merged = cached.refreshed(fresh.name(), fresh.center(),
+                    fresh.lastResolvedGameTime());
+            if (data.writable() && !merged.equals(cached)) {
+                communityRecord.setMetadata(merged);
+                data.setDirty();
+            }
+            if (merged.hasName()) {
+                return merged;
+            }
+            cached = merged;
+        }
+        if (cached.hasName()) {
+            return cached;
+        }
+        for (PlayerReputationRecord other : data.players()) {
+            Optional<CommunityMetadata> otherMeta = other.community(communityRecord.key())
+                    .map(CommunityReputationRecord::metadata)
+                    .filter(CommunityMetadata::hasName);
+            if (otherMeta.isPresent()) {
+                return cached.refreshed(otherMeta.get().name(), otherMeta.get().center(),
+                        otherMeta.get().lastResolvedGameTime());
+            }
+        }
+        return cached;
+    }
+
+    /**
+     * Best presentation metadata for a community (§12.3): live MCA values first (caching onto the
+     * player's community record if one already exists and the store is writable), then cached metadata,
+     * and {@link CommunityMetadata#EMPTY} last. Never creates a player or community record.
+     */
+    public static CommunityMetadata communityMetadata(MinecraftServer server, @Nullable UUID playerId,
+                                                      CommunityKey community, long gameTime) {
+        if (server == null || community == null) {
+            return CommunityMetadata.EMPTY;
+        }
+        return communityMetadataWith(ServiceContext.of(server), playerId, community, gameTime);
+    }
+
+    static CommunityMetadata communityMetadataWith(ServiceContext ctx, @Nullable UUID playerId,
+                                                   CommunityKey community, long gameTime) {
+        if (community == null) {
+            return CommunityMetadata.EMPTY;
+        }
+        ReputationSavedData data = ctx.data();
+        if (playerId != null) {
+            Optional<CommunityReputationRecord> existing = data.player(playerId)
+                    .flatMap(record -> record.community(community));
+            if (existing.isPresent()) {
+                return currentMetadata(ctx, data, existing.get(), gameTime);
+            }
+        }
+        CommunityMetadata live = ctx.isServerThread()
+                ? ctx.resolveMetadata(community, gameTime)
+                : CommunityMetadata.EMPTY;
+        if (live.hasName()) {
+            return live;
+        }
+        for (PlayerReputationRecord other : data.players()) {
+            Optional<CommunityMetadata> cached = other.community(community)
+                    .map(CommunityReputationRecord::metadata)
+                    .filter(CommunityMetadata::hasName);
+            if (cached.isPresent()) {
+                return cached.get().refreshed(live.name(), live.center(), live.lastResolvedGameTime());
+            }
+        }
+        return live;
     }
 
     /** Brings one player's decay up to date across every community they know (§15.1). */
@@ -2412,8 +2578,9 @@ public final class ReputationService {
                 return ImportResult.notApplied(ImportResult.Reason.NOTHING_TO_IMPORT);
             }
 
-            int minScore = McaReputationConfig.minimumScore();
-            int maxScore = McaReputationConfig.maximumScore();
+            ReputationPolicy policy = context.policy();
+            int minScore = policy.minimumScore();
+            int maxScore = policy.maximumScore();
             @Nullable ServerPlayer player = context.onlinePlayer(request.playerId());
 
             // Imported high-water first: it records what the legacy system already celebrated, and it
@@ -2438,6 +2605,7 @@ public final class ReputationService {
                 communityRecord.addBaseline(legacyScore, minScore, maxScore);
                 request.communityName(community).ifPresent(name -> communityRecord.setMetadata(
                         communityRecord.metadata().refreshed(name, Optional.empty(), 0L)));
+                applyLiveMetadata(communityRecord, context.resolveMetadata(community, context.now()));
                 int newScore = communityRecord.score();
 
                 // The ledger line explaining the imported number (§32.2). Zero-delta: the score
@@ -2455,7 +2623,7 @@ public final class ReputationService {
 
                 outcomes.add(new CommunityOutcome(community, oldScore, newScore,
                         applyTierTransition(context, playerRecord, communityRecord, player,
-                                oldScore, newScore, 0L)));
+                                oldScore, newScore, 0L, policy.tierTitlesEnabled())));
             }
 
             // Titles migrate silently: they were earned and celebrated in the legacy system, so no
@@ -2534,9 +2702,10 @@ public final class ReputationService {
     private static TierOutcome applyTierTransition(ServiceContext ctx, PlayerReputationRecord playerRecord,
                                                    CommunityReputationRecord communityRecord,
                                                    @Nullable ServerPlayer player,
-                                                   int oldScore, int newScore, long gameTime) {
+                                                   int oldScore, int newScore, long gameTime,
+                                                   boolean tierTitlesEnabled) {
         return applyTierTransition(ctx, playerRecord, communityRecord, player, oldScore, newScore,
-                gameTime, false);
+                gameTime, false, tierTitlesEnabled);
     }
 
     /**
@@ -2576,7 +2745,7 @@ public final class ReputationService {
                                                    CommunityReputationRecord communityRecord,
                                                    @Nullable ServerPlayer player,
                                                    int oldScore, int newScore, long gameTime,
-                                                   boolean quiet) {
+                                                   boolean quiet, boolean tierTitlesEnabled) {
         ResourceLocation ladderId = ladderId();
         ReputationTierSet ladder = ReputationTiers.getDefault();
         ReputationTierSet.Transition transition = ladder.transition(oldScore, newScore);
@@ -2600,8 +2769,8 @@ public final class ReputationService {
             int lastEarned = ladder.indexOf(newTierId);
             return new TierOutcome(true, transition.from().id(), newTierId,
                     ladder.indexOf(transition.from().id()), lastEarned, true,
-                    McaReputationConfig.tierTitlesEnabled() ? firstUnearned : -1,
-                    McaReputationConfig.tierTitlesEnabled() ? lastEarned : -1);
+                    tierTitlesEnabled ? firstUnearned : -1,
+                    tierTitlesEnabled ? lastEarned : -1);
         }
         return new TierOutcome(true, transition.from().id(), newTierId,
                 ladder.indexOf(transition.from().id()), ladder.indexOf(newTierId), firstTime, -1, -1);
@@ -2798,7 +2967,7 @@ public final class ReputationService {
         CommunityReputationRecord record = maybeCommunity.get();
         @Nullable ServerPlayer player = ctx.onlinePlayer(playerId);
         TierOutcome tier = applyTierTransition(ctx, playerRecord, record, player, outcome.oldScore(),
-                outcome.newScore(), 0L, true);
+                outcome.newScore(), 0L, true, ctx.policy().tierTitlesEnabled());
         publishStandingChange(ctx, new StandingChange(playerId, community, outcome.oldScore(),
                         outcome.newScore(), tier.oldTierId(), tier.newTierId(), ReputationTiers.DEFAULT_ID,
                         record.tierHighWater(ReputationTiers.DEFAULT_ID).orElse(null),

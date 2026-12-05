@@ -1,5 +1,11 @@
 package dev.otectus.mcareputation.compat;
 
+import net.minecraft.world.entity.Entity;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.OptionalInt;
+
 /**
  * The client-side half of the MCA compatibility layer: recognising MCA's own screens (spec §28.1).
  *
@@ -43,5 +49,58 @@ public final class McaScreenCompat {
     /** True when this is MCA's villager interaction screen. The {@code Object} parameter is intentional: it keeps this class client-type-free. */
     public static boolean isVillagerInteractScreen(Object screen) {
         return INTERACT_SCREEN != null && INTERACT_SCREEN.isInstance(screen);
+    }
+
+    /**
+     * Resolves the interacted villager's runtime entity id from an {@code InteractScreen} instance
+     * when MCA exposes it in a declared field, falling back silently to empty otherwise.
+     */
+    public static OptionalInt villagerEntityId(Object screen) {
+        if (!isVillagerInteractScreen(screen)) {
+            return OptionalInt.empty();
+        }
+        for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            try {
+                Field named = type.getDeclaredField("villager");
+                named.setAccessible(true);
+                OptionalInt id = extractEntityId(named.get(screen));
+                if (id.isPresent()) {
+                    return id;
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                for (Field field : type.getDeclaredFields()) {
+                    if ("villager".equals(field.getName())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    OptionalInt id = extractEntityId(field.get(screen));
+                    if (id.isPresent()) {
+                        return id;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return OptionalInt.empty();
+    }
+
+    private static OptionalInt extractEntityId(Object value) {
+        if (value == null) {
+            return OptionalInt.empty();
+        }
+        if (value instanceof Entity entity) {
+            return OptionalInt.of(entity.getId());
+        }
+        try {
+            Method asEntity = value.getClass().getMethod("asEntity");
+            Object resolved = asEntity.invoke(value);
+            if (resolved instanceof Entity entity) {
+                return OptionalInt.of(entity.getId());
+            }
+        } catch (Throwable ignored) {
+        }
+        return OptionalInt.empty();
     }
 }

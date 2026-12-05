@@ -53,6 +53,11 @@ public final class TitleService {
             return false;
         }
         ReputationSavedData data = ctx.data();
+        if (!data.writable()) {
+            McaReputation.LOGGER.warn("[MCA: Reputation] Refusing title grant {} for {}: standing save data is read-only.",
+                    title, playerId);
+            return false;
+        }
         PlayerReputationRecord playerRecord = data.getOrCreatePlayer(playerId);
         CommunityReputationRecord record = playerRecord.getOrCreate(community);
         if (!record.grantTitle(title)) {
@@ -95,6 +100,11 @@ public final class TitleService {
             return false;
         }
         ReputationSavedData data = ctx.data();
+        if (!data.writable()) {
+            McaReputation.LOGGER.warn("[MCA: Reputation] Refusing global title grant {} for {}: standing save data is read-only.",
+                    title, playerId);
+            return false;
+        }
         PlayerReputationRecord playerRecord = data.getOrCreatePlayer(playerId);
         if (!playerRecord.grantGlobalTitle(title)) {
             return false;
@@ -147,6 +157,11 @@ public final class TitleService {
             return false;
         }
         ReputationSavedData data = ctx.data();
+        if (!data.writable()) {
+            McaReputation.LOGGER.warn("[MCA: Reputation] Refusing title revoke {} for {}: standing save data is read-only.",
+                    title, playerId);
+            return false;
+        }
         PlayerReputationRecord record = data.player(playerId).orElse(null);
         if (record == null) {
             return false;

@@ -101,6 +101,17 @@ class RequestPacingTest {
         assertTrue(pacing.offer(PLAYER, "again", 106L), "a returning player starts with no window");
     }
 
+    @Test
+    void droppingDeferredClearsParkedWishWithoutClearingCooldownStamp() {
+        RequestPacing<String, String> pacing = new RequestPacing<>(10);
+        pacing.offer(PLAYER, "home", 100L);
+        pacing.offer(PLAYER, "nether", 105L);
+        pacing.dropDeferred(PLAYER);
+        assertFalse(pacing.hasDeferred());
+        assertEquals(List.of(), pacing.due(110L));
+        assertFalse(pacing.offer(PLAYER, "inside", 108L), "cooldown stamp stays intact");
+    }
+
     /** A second world in the same JVM, before clear(): a clock that went backwards answers now. */
     @Test
     void aClockThatWentBackwardsNeverWaits() {

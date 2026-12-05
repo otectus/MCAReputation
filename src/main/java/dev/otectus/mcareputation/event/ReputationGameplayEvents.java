@@ -25,6 +25,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
+import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
@@ -33,6 +34,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -83,7 +85,7 @@ public final class ReputationGameplayEvents {
         // A villager hitting a player: not an incident, but the fact the self-defence rule needs.
         if (target instanceof ServerPlayer player) {
             Entity attacker = event.getSource().getEntity();
-            if (attacker != null && McaCompat.isMcaVillager(attacker)) {
+            if (attacker != null && McaCompat.isSocialMcaVillager(attacker)) {
                 AssaultTracker.recordVillagerHitPlayer(attacker.getUUID(), player.getUUID(), gameTime);
             }
             return;
@@ -101,7 +103,7 @@ public final class ReputationGameplayEvents {
             // hook that fires for every point of damage dealt in the world.
             return;
         }
-        if (!McaCompat.isLivingMcaVillager(target)) {
+        if (!McaCompat.isLivingSocialMcaVillager(target)) {
             return;
         }
         if (event.getAmount() < McaReputationConfig.minimumIncidentDamage()) {
@@ -129,6 +131,10 @@ public final class ReputationGameplayEvents {
     private static void recordAssault(ServerLevel level, ServerPlayer player, LivingEntity victim,
                                       CommunityKey community, float damage, long gameTime) {
         MinecraftServer server = level.getServer();
+        ReputationSavedData data = ReputationSavedData.get(server);
+        if (!data.writable()) {
+            return;
+        }
         int coalesce = McaReputationConfig.assaultCoalesceTicks();
 
         // Coalescing: a sustained beating is one deed, not one per damage tick (§20.1). A sliding
@@ -146,7 +152,7 @@ public final class ReputationGameplayEvents {
                     "%.1f", accumulated));
             incident.putContext(BuiltinIncidents.CONTEXT_HITS, Integer.toString(hits));
             incident.touch(gameTime);
-            ReputationSavedData.get(server).setDirty();
+            data.setDirty();
             return;
         }
 
@@ -208,7 +214,7 @@ public final class ReputationGameplayEvents {
         if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_KILL)) {
             return; // as in onLivingHurt: a companion owns this deed and files it itself
         }
-        if (!McaCompat.isMcaVillager(victim)) {
+        if (!McaCompat.isSocialMcaVillager(victim)) {
             return;
         }
         Optional<ServerPlayer> responsible = attribute(event.getSource());
@@ -277,11 +283,15 @@ public final class ReputationGameplayEvents {
      * empty. §20.1 is explicit that unprovable attribution must fall through to "nobody", never to a
      * guess: blaming the wrong player is worse than missing a deed.
      */
+    static boolean isRealPlayer(@Nullable ServerPlayer player) {
+        return player != null && !(player instanceof FakePlayer);
+    }
+
     static Optional<ServerPlayer> attribute(DamageSource source) {
         if (source == null) {
             return Optional.empty();
         }
-        if (source.getEntity() instanceof ServerPlayer player) {
+        if (source.getEntity() instanceof ServerPlayer player && isRealPlayer(player)) {
             return Optional.of(player);
         }
         if (!McaReputationConfig.attributeTamedDamage()) {
@@ -292,7 +302,9 @@ public final class ReputationGameplayEvents {
     }
 
     private static Optional<ServerPlayer> ownerOf(Entity entity) {
-        if (entity instanceof OwnableEntity ownable && ownable.getOwner() instanceof ServerPlayer owner) {
+        if (entity instanceof OwnableEntity ownable
+                && ownable.getOwner() instanceof ServerPlayer owner
+                && isRealPlayer(owner)) {
             return Optional.of(owner);
         }
         return Optional.empty();
@@ -310,7 +322,7 @@ public final class ReputationGameplayEvents {
      */
     @SubscribeEvent
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || !isRealPlayer(player)) {
             return;
         }
         MinecraftServer server = player.server;
@@ -368,6 +380,9 @@ public final class ReputationGameplayEvents {
             McaReputation.LOGGER.debug("[MCA: Reputation] profile migration pass failed; it stays owed", t);
         }
         for (ServerPlayer player : online) {
+            if (!isRealPlayer(player)) {
+                continue;
+            }
             try {
                 ReputationService.reconcile(server, player.getUUID(), gameTime);
             } catch (Throwable t) {

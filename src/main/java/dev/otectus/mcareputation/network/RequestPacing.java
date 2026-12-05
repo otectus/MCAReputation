@@ -90,6 +90,11 @@ final class RequestPacing<K, R> {
         deferred.remove(requester);
     }
 
+    /** Drops any parked request for one requester without clearing their cooldown stamp. */
+    void dropDeferred(K requester) {
+        deferred.remove(requester);
+    }
+
     /** Drops everything, on server stop. */
     void clear() {
         lastAnswered.clear();

@@ -216,6 +216,8 @@ class CommandTreeTest {
         assertEquals(List.of("mcareputation", "debug", "supersede", "player", "community"),
                 path(assertParses(dispatcher,
                         "mcareputation debug supersede Steve minecraft:overworld/3", source(2))));
+        assertEquals(List.of("mcareputation", "debug", "townstead"),
+                path(assertParses(dispatcher, "mcareputation debug townstead", source(2))));
     }
 
     /** The community is not optional for supersede: "which ledger" has no sensible default here. */
@@ -240,7 +242,8 @@ class CommandTreeTest {
         CommandDispatcher<CommandSourceStack> dispatcher = dispatcher();
         for (String input : List.of("mcareputation debug quarantine",
                 "mcareputation debug receipts Steve",
-                "mcareputation debug supersede Steve minecraft:overworld/3")) {
+                "mcareputation debug supersede Steve minecraft:overworld/3",
+                "mcareputation debug townstead")) {
             assertNull(dispatcher.parse(input, source(1)).getContext().getNodes().stream()
                     .map(node -> node.getNode().getName())
                     .filter("debug"::equals).findFirst().orElse(null),

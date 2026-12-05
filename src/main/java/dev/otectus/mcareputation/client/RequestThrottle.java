@@ -95,6 +95,15 @@ final class RequestThrottle {
         awaiting = false;
     }
 
+    /**
+     * A server-pushed snapshot landed outside any request cycle: clear any stale awaiting/parked
+     * question so an older in-flight reply or deferred poll cannot overwrite or reissue over it.
+     */
+    void onUnsolicitedSnapshot() {
+        awaiting = false;
+        parked = null;
+    }
+
     /** True while a request is outstanding and not yet timed out. */
     boolean awaiting(long now) {
         if (awaiting && now - awaitingSinceTick > timeoutTicks) {

@@ -93,6 +93,17 @@ public final class CommunityResolver {
         return new CommunityMetadata(name.orElse(""), center, gameTime);
     }
 
+    /**
+     * Freshly resolved presentation facts for a community from its dimension's level when loaded, or
+     * {@link CommunityMetadata#EMPTY} when the dimension is unloaded or the village is gone.
+     */
+    public static CommunityMetadata readMetadata(net.minecraft.server.MinecraftServer server,
+                                                 CommunityKey key, long gameTime) {
+        return levelOf(server, key)
+                .map(level -> readMetadata(level, key, gameTime))
+                .orElse(CommunityMetadata.EMPTY);
+    }
+
     /** The level a community lives in, or empty when that dimension is not loaded. */
     public static Optional<ServerLevel> levelOf(net.minecraft.server.MinecraftServer server, CommunityKey key) {
         if (server == null || key == null) {

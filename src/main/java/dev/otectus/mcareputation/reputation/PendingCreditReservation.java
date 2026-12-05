@@ -1,6 +1,7 @@
 package dev.otectus.mcareputation.reputation;
 
 import dev.otectus.mcareputation.credit.CreditDecision;
+import dev.otectus.mcareputation.credit.CreditPolicy;
 import dev.otectus.mcareputation.state.CreditWindowTrackers;
 import net.minecraft.resources.ResourceLocation;
 
@@ -40,9 +41,9 @@ sealed interface PendingCreditReservation {
      *                     moved were the ones the decision was made against
      * @param decision     what the peeked ordinals were worth, which is what the deed freezes
      */
-    record Reserved(ResourceLocation group, long windowTicks, Optional<String> subjectKey,
-                    boolean subjectRequired, CreditWindowTrackers.CreditWindow peeked,
-                    CreditDecision decision)
+    record Reserved(CreditPolicy.Scope scope, ResourceLocation group, long windowTicks,
+                    Optional<String> subjectKey, boolean subjectRequired,
+                    CreditWindowTrackers.CreditWindow peeked, CreditDecision decision)
             implements PendingCreditReservation {
     }
 }

@@ -1,5 +1,8 @@
 package dev.otectus.mcareputation.reputation;
 
+import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.community.CommunityMetadata;
+import dev.otectus.mcareputation.community.CommunityResolver;
 import dev.otectus.mcareputation.state.ReputationSavedData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -41,6 +44,15 @@ interface ServiceContext extends ReputationContext {
      */
     void post(Event event);
 
+    /**
+     * Freshly resolved presentation metadata for a community from the live world, or
+     * {@link CommunityMetadata#EMPTY} when unavailable or in unit tests with no world.
+     * Must never throw: presentation enrichment cannot fail a standing transaction.
+     */
+    default CommunityMetadata resolveMetadata(CommunityKey community, long gameTime) {
+        return CommunityMetadata.EMPTY;
+    }
+
     static ServiceContext of(MinecraftServer server) {
         return new ServiceContext() {
             @Override
@@ -67,6 +79,15 @@ interface ServiceContext extends ReputationContext {
             @Override
             public void post(Event event) {
                 MinecraftForge.EVENT_BUS.post(event);
+            }
+
+            @Override
+            public CommunityMetadata resolveMetadata(CommunityKey community, long gameTime) {
+                try {
+                    return CommunityResolver.readMetadata(server, community, gameTime);
+                } catch (Throwable t) {
+                    return CommunityMetadata.EMPTY;
+                }
             }
         };
     }

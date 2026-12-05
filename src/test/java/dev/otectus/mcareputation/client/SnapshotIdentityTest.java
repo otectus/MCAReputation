@@ -47,6 +47,16 @@ class SnapshotIdentityTest {
                 "and with two requests outstanding it is still a push, not a stale reply");
     }
 
+    @Test
+    void unsolicitedSnapshotClearsOutstandingRequestSoOlderReplyIsRejected() {
+        SnapshotIdentity identity = new SnapshotIdentity();
+        int inFlight = identity.stamp();
+        assertTrue(identity.accepts(SnapshotIdentity.UNSOLICITED));
+        assertEquals(SnapshotIdentity.UNSOLICITED, identity.outstanding());
+        assertFalse(identity.accepts(inFlight),
+                "a late reply from before a server-pushed snapshot must be rejected as stale");
+    }
+
     /** Nothing sent, nothing outstanding: a reply carrying a stamp cannot be ours. */
     @Test
     void aStampedReplyWithNothingOutstandingIsRejected() {
