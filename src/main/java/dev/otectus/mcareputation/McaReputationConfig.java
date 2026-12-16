@@ -2,9 +2,13 @@ package dev.otectus.mcareputation;
 
 import dev.otectus.mcareputation.reputation.ReputationBounds;
 import dev.otectus.mcareputation.reputation.ReputationPolicy;
+import dev.otectus.mcareputation.state.StandingOutbox;
+import com.electronwill.nightconfig.core.Config;
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import org.apache.commons.lang3.tuple.Pair;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -58,6 +62,54 @@ public final class McaReputationConfig {
         }
     }
 
+    /**
+     * Rewrites every enum-typed value held in {@code data} to its constant's exact name, in place, and
+     * returns how many it rewrote (0.6.6).
+     *
+     * <p>When the loader inserts a missing or invalid enum key it puts the default into the live config
+     * as an {@code Enum} instance, although the file receives its name. A value read back from the file
+     * may also differ from the constant in case only ({@code "bottom_left"}), which the loader accepts.
+     * Config tools that read the live config as the file would hold it reject both — Jupiter reports the
+     * key as a missing entry. Only the representation changes: a value that names no constant is left
+     * for the loader's own validation, and every other key is untouched.
+     */
+    public static int canonicalizeEnumValues(UnmodifiableConfig spec, Config data) {
+        int rewritten = 0;
+        for (UnmodifiableConfig.Entry entry : spec.entrySet()) {
+            List<String> key = List.of(entry.getKey());
+            Object specValue = entry.getValue();
+            Object stored = data.get(key);
+            if (specValue instanceof UnmodifiableConfig section) {
+                if (stored instanceof Config child) {
+                    rewritten += canonicalizeEnumValues(section, child);
+                }
+            } else if (specValue instanceof ModConfigSpec.ValueSpec value
+                    && value.getDefault() instanceof Enum<?> fallback) {
+                String canonical = canonicalEnumName(fallback.getDeclaringClass(), stored);
+                if (canonical != null && !canonical.equals(stored)) {
+                    data.set(key, canonical);
+                    rewritten++;
+                }
+            }
+        }
+        return rewritten;
+    }
+
+    /** The exact constant name {@code stored} denotes in {@code type}, or {@code null} if it names none. */
+    private static String canonicalEnumName(Class<?> type, Object stored) {
+        if (stored instanceof Enum<?> constant) {
+            return type.isInstance(constant) ? constant.name() : null;
+        }
+        if (stored instanceof String name) {
+            for (Object constant : type.getEnumConstants()) {
+                if (((Enum<?>) constant).name().equalsIgnoreCase(name)) {
+                    return ((Enum<?>) constant).name();
+                }
+            }
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------------
     // Common (server-authoritative)
     // ------------------------------------------------------------------
@@ -108,8 +160,13 @@ public final class McaReputationConfig {
         public final ModConfigSpec.IntValue maxFacetOpinionAdjustment;
         public final ModConfigSpec.BooleanValue enableQuestsIntegration;
         public final ModConfigSpec.BooleanValue enableConversationsIntegration;
+        public final ModConfigSpec.BooleanValue enableKingdomsIntegration;
+        /** Deprecated alias of {@link #enableKingdomsIntegration}, kept for one release. */
         public final ModConfigSpec.BooleanValue enableUltimaKingdomsIntegration;
+        public final ModConfigSpec.BooleanValue enableTownsteadIntegration;
+        public final ModConfigSpec.IntValue standingJournalMaxEntries;
         public final ModConfigSpec.BooleanValue enableCrimeIntegration;
+        public final ModConfigSpec.BooleanValue enableCorpsesIntegration;
         public final ModConfigSpec.BooleanValue mirrorQuestsFallbackState;
         public final ModConfigSpec.BooleanValue migrateLegacyQuestsData;
         public final ModConfigSpec.BooleanValue debugLogging;
@@ -314,11 +371,33 @@ public final class McaReputationConfig {
             enableConversationsIntegration = builder
                     .comment("Serve dialogue context, check bias, and gossip candidates to MCA: Conversations.")
                     .define("enableConversationsIntegration", true);
-            enableUltimaKingdomsIntegration = builder
-                    .comment("Accept faction-synchronisation effects from Ultima Kingdoms. With this off",
-                            "its deliverStandingEffect writes are refused as DISABLED; its reads and its",
+            enableKingdomsIntegration = builder
+                    .comment("Accept faction-synchronisation effects from MCA: Kingdoms (source namespace",
+                            "mcakingdoms, or ultima_kingdoms from before its 0.1.1 rename). With this off its",
+                            "deliverStandingEffect writes are refused as DISABLED; its reads and its",
                             "standing-journal consumer still work.")
+                    .define("enableKingdomsIntegration", true);
+            enableUltimaKingdomsIntegration = builder
+                    .comment("Deprecated: the name enableKingdomsIntegration had before MCA: Kingdoms was",
+                            "renamed from Ultima Kingdoms. Still honoured for one release: if either switch is",
+                            "false, Kingdoms' writes are refused. Set enableKingdomsIntegration instead.")
                     .define("enableUltimaKingdomsIntegration", true);
+            enableTownsteadIntegration = builder
+                    .comment("Accept deeds and resolutions Townstead files under its own namespace",
+                            "(townstead:*; its building, upgrade and spirit-milestone deeds). With this off they",
+                            "are refused as DISABLED and nothing is queued here, so switching it back on pays",
+                            "nothing out for the time it was off; standing already earned is kept. Townstead's",
+                            "own listener keeps running: its deed points, Chronicles and political standing",
+                            "are switched in Townstead's config, not here.")
+                    .define("enableTownsteadIntegration", true);
+            standingJournalMaxEntries = builder
+                    .comment("The most standing-journal entries kept for companion consumers (MCA:",
+                            "Kingdoms' faction layer is the first). Entries every consumer has acknowledged",
+                            "are trimmed at each save regardless; this bounds the rest when a consumer stalls",
+                            "or its mod is removed. A consumer further behind than this lapses: its next poll",
+                            "reports GAP and it resumes from the oldest entry kept. /mcareputation standing",
+                            "consumers lists them; ... forget <id> drops one for good.")
+                    .defineInRange("standingJournalMaxEntries", StandingOutbox.DEFAULT_MAX_RETAINED, 256, 1_048_576);
             coreAuthorityUndeclaredKinds = builder
                     .comment("How much to trust a companion that claims core incidents without saying which",
                             "kinds it detects. TRUST_LEGACY honours every kind it claims; ASSAULT_KILL_ONLY",
@@ -328,11 +407,14 @@ public final class McaReputationConfig {
                     .defineEnum("coreAuthorityUndeclaredKinds",
                             ReputationPolicy.DEFAULT_UNDECLARED_AUTHORITY_MODE);
             enableCrimeIntegration = builder
-                    .comment("Accept incidents and resolutions from MCA: Crime, and let it claim ownership of",
-                            "villager assault/death detection so one attack is not counted by both mods.",
-                            "Turning this off makes Crime's authority claim fail, and native detection resumes",
-                            "for the next event -- there is never a window where neither mod is watching.")
+                    .comment("Accept civic incidents and resolutions from MCA: Crime. With this off its",
+                            "writes are refused as DISABLED; its detection-authority claim is unaffected,",
+                            "so switch its own enableReputation off as well to hand detection back here.")
                     .define("enableCrimeIntegration", true);
+            enableCorpsesIntegration = builder
+                    .comment("Accept corpse looting and villager revival incidents from MCA: Corpses",
+                            "(source namespace mcacorpses). With this off its writes are refused as DISABLED.")
+                    .define("enableCorpsesIntegration", true);
             mirrorQuestsFallbackState = builder
                     .comment("After each canonical commit, mirror score/tier/title into Quests' own fallback",
                             "store so removing this mod leaves Quests with sensible standing.")
@@ -352,6 +434,7 @@ public final class McaReputationConfig {
     public static final class Client {
 
         public final ModConfigSpec.BooleanValue showReputationButton;
+        public final ModConfigSpec.EnumValue<ButtonCorner> reputationButtonCorner;
         public final ModConfigSpec.BooleanValue showVillagerOpinion;
         public final ModConfigSpec.BooleanValue showChangeActionBar;
         public final ModConfigSpec.BooleanValue showTierToasts;
@@ -371,6 +454,10 @@ public final class McaReputationConfig {
             showReputationButton = builder
                     .comment("Add a Standing button to MCA's villager interaction screen.")
                     .define("showReputationButton", true);
+            reputationButtonCorner = builder
+                    .comment("Which corner of MCA's interaction screen holds the Standing button. BOTTOM_LEFT (the",
+                            "default) keeps it clear of MCA's villager information in the top-left corner.")
+                    .defineEnum("reputationButtonCorner", ButtonCorner.BOTTOM_LEFT);
             showChangeActionBar = builder
                     .comment("Show routine standing changes as a single merged action-bar line.")
                     .define("showChangeActionBar", true);
@@ -432,7 +519,8 @@ public final class McaReputationConfig {
     public static final class TestOverrides {
 
         public static volatile Boolean enabled;
-        public static volatile Boolean ultimaKingdomsIntegration;
+        public static volatile Boolean kingdomsIntegration;
+        public static volatile Boolean townsteadIntegration;
         public static volatile Boolean scoreDecay;
         public static volatile Boolean tierTitles;
         public static volatile Boolean villagerOpinion;
@@ -440,6 +528,7 @@ public final class McaReputationConfig {
         public static volatile Boolean questsIntegration;
         public static volatile Boolean conversationsIntegration;
         public static volatile Boolean crimeIntegration;
+        public static volatile Boolean corpsesIntegration;
         public static volatile Boolean profiles;
         public static volatile Boolean repeatCredit;
         public static volatile Boolean facetOpinion;
@@ -450,7 +539,8 @@ public final class McaReputationConfig {
 
         /** Clears every override; call from test teardown so no override leaks across tests. */
         public static void reset() {
-            ultimaKingdomsIntegration = null;
+            kingdomsIntegration = null;
+            townsteadIntegration = null;
             enabled = null;
             scoreDecay = null;
             tierTitles = null;
@@ -459,6 +549,7 @@ public final class McaReputationConfig {
             questsIntegration = null;
             conversationsIntegration = null;
             crimeIntegration = null;
+            corpsesIntegration = null;
             profiles = null;
             repeatCredit = null;
             facetOpinion = null;
@@ -688,11 +779,39 @@ public final class McaReputationConfig {
         return read(COMMON.enableCrimeIntegration::get, true);
     }
 
-    public static boolean ultimaKingdomsIntegrationEnabled() {
-        if (TestOverrides.ultimaKingdomsIntegration != null) {
-            return TestOverrides.ultimaKingdomsIntegration;
+    public static boolean corpsesIntegrationEnabled() {
+        if (TestOverrides.corpsesIntegration != null) {
+            return TestOverrides.corpsesIntegration;
         }
-        return read(COMMON.enableUltimaKingdomsIntegration::get, true);
+        return read(COMMON.enableCorpsesIntegration::get, true);
+    }
+
+    /** The standing journal's retention bound, in entries; see {@code StandingOutbox}. */
+    public static int standingJournalMaxEntries() {
+        return read(COMMON.standingJournalMaxEntries::get, StandingOutbox.DEFAULT_MAX_RETAINED);
+    }
+
+    /**
+     * Whether MCA: Kingdoms' writes are accepted. Both the switch and its pre-rename alias default to on,
+     * so a server that switched the old name off stays off after the rename; either one off refuses.
+     */
+    public static boolean kingdomsIntegrationEnabled() {
+        if (TestOverrides.kingdomsIntegration != null) {
+            return TestOverrides.kingdomsIntegration;
+        }
+        return read(COMMON.enableKingdomsIntegration::get, true)
+                && read(COMMON.enableUltimaKingdomsIntegration::get, true);
+    }
+
+    /**
+     * Whether writes attributed to Townstead ({@code townstead:*}) are accepted. Off refuses them as
+     * {@code DISABLED} without queueing anything, so re-enabling replays nothing.
+     */
+    public static boolean townsteadIntegrationEnabled() {
+        if (TestOverrides.townsteadIntegration != null) {
+            return TestOverrides.townsteadIntegration;
+        }
+        return read(COMMON.enableTownsteadIntegration::get, true);
     }
 
     /**
@@ -753,6 +872,22 @@ public final class McaReputationConfig {
 
     public static boolean showReputationButton() {
         return read(CLIENT.showReputationButton::get, true);
+    }
+
+    public static ButtonCorner reputationButtonCorner() {
+        return read(CLIENT.reputationButtonCorner::get, ButtonCorner.BOTTOM_LEFT);
+    }
+
+    /** A corner of a screen, for the Standing button on MCA's interaction screen (0.6.3). */
+    public enum ButtonCorner {
+        TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT;
+
+        /** The button's top-left position for a {@code width} x {@code height} button {@code margin} from the edges. */
+        public int[] place(int screenWidth, int screenHeight, int width, int height, int margin) {
+            int x = this == TOP_LEFT || this == BOTTOM_LEFT ? margin : screenWidth - width - margin;
+            int y = this == TOP_LEFT || this == TOP_RIGHT ? margin : screenHeight - height - margin;
+            return new int[] {Math.max(0, x), Math.max(0, y)};
+        }
     }
 
     public static boolean showChangeActionBar() {

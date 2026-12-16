@@ -12,6 +12,7 @@ import dev.otectus.mcareputation.api.profile.ProfiledDeliveryResult;
 import dev.otectus.mcareputation.api.profile.VillagerProfileSnapshot;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.community.CommunityResolver;
+import dev.otectus.mcareputation.compat.townstead.TownsteadIntake;
 import dev.otectus.mcareputation.event.CoreIncidentAuthorities;
 import dev.otectus.mcareputation.incident.IncidentStatus;
 import dev.otectus.mcareputation.profile.VillagerProfileResolver;
@@ -27,6 +28,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.storage.LevelResource;
 
 import org.jetbrains.annotations.Nullable;
 import java.util.LinkedHashMap;
@@ -86,9 +88,34 @@ public final class McaReputationApi {
     }
 
     /**
+     * Whether the reputation system is switched on and currently accepts writes attributed to
+     * {@code source}'s mod namespace (§23's per-companion integration switches).
+     *
+     * <p>Read-only and server-free: safe to call from setup, capability negotiation, or authority
+     * checks without a {@code MinecraftServer} and without invoking a mutating entry point. Returns
+     * {@code false} when the master switch ({@link #isEnabled()}) is off or when {@code source}'s
+     * companion switch is off; sources with no dedicated switch (or {@code null}) follow
+     * {@link #isEnabled()}.
+     *
+     * <p>Additive to API version 2; {@link #getApiVersion()} deliberately does not move.
+     *
+     * @since MCA: Reputation 0.7.1
+     */
+    public static boolean isIntegrationEnabled(@Nullable ResourceLocation source) {
+        try {
+            return isEnabled() && integrationEnabled(source);
+        } catch (Throwable t) {
+            McaReputation.LOGGER.debug("[MCA: Reputation] isIntegrationEnabled failed; returning false", t);
+            return false;
+        }
+    }
+
+    /**
      * Whether requests attributed to this source's mod are currently accepted (§23's
-     * {@code enableQuestsIntegration} / {@code enableConversationsIntegration}). Sources from any
-     * other namespace — the core hooks, commands, third-party mods — are always accepted.
+     * {@code enableQuestsIntegration} / {@code enableConversationsIntegration} /
+     * {@code enableCrimeIntegration} / {@code enableCorpsesIntegration} /
+     * {@code enableKingdomsIntegration} / {@code enableTownsteadIntegration}). Sources from any other
+     * namespace — the core hooks, commands, other third-party mods — are always accepted.
      */
     private static boolean integrationEnabled(@Nullable ResourceLocation source) {
         if (source == null) {
@@ -103,8 +130,15 @@ public final class McaReputationApi {
         if (McaReputation.CRIME_MOD_ID.equals(source.getNamespace())) {
             return McaReputationConfig.crimeIntegrationEnabled();
         }
-        if (McaReputation.ULTIMA_KINGDOMS_MOD_ID.equals(source.getNamespace())) {
-            return McaReputationConfig.ultimaKingdomsIntegrationEnabled();
+        if (McaReputation.CORPSES_MOD_ID.equals(source.getNamespace())) {
+            return McaReputationConfig.corpsesIntegrationEnabled();
+        }
+        if (McaReputation.KINGDOMS_MOD_ID.equals(source.getNamespace())
+                || McaReputation.LEGACY_KINGDOMS_MOD_ID.equals(source.getNamespace())) {
+            return McaReputationConfig.kingdomsIntegrationEnabled();
+        }
+        if (McaReputation.TOWNSTEAD_MOD_ID.equals(source.getNamespace())) {
+            return McaReputationConfig.townsteadIntegrationEnabled();
         }
         return true;
     }
@@ -269,6 +303,20 @@ public final class McaReputationApi {
                     .orElseGet(List::of);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] knownCommunities failed; returning empty", t);
+            return List.of();
+        }
+    }
+
+    /**
+     * A read-only, point-in-time list of every canonical local standing for explicit migration tools.
+     * This does not create records, reconcile decay, emit events, or mark the store dirty.
+     */
+    public static List<StandingBaseline> standingBaselines(MinecraftServer server) {
+        try {
+            if (server == null || !server.isSameThread()) return List.of();
+            return ReputationSavedData.get(server).standingBaselines();
+        } catch (Throwable t) {
+            McaReputation.LOGGER.error("[MCA: Reputation] standing baseline enumeration failed", t);
             return List.of();
         }
     }
@@ -489,16 +537,14 @@ public final class McaReputationApi {
                         if (record.isSuperseded() || !definition.gossip().isTellable()) {
                             return Optional.<dev.otectus.mcareputation.api.ExternalGossipCandidate>empty();
                         }
-                        var metadata = dev.otectus.mcareputation.state.ReputationSavedData.get(server)
-                                .player(player)
-                                .flatMap(playerRecord -> playerRecord.community(community))
-                                .map(communityRecord -> communityRecord.metadata())
-                                .orElse(dev.otectus.mcareputation.community.CommunityMetadata.EMPTY);
+                        long now = gameTime(server);
+                        var metadata = dev.otectus.mcareputation.reputation.ReputationService
+                                .communityMetadata(server, player, community, now);
                         return Optional.of(new dev.otectus.mcareputation.api.ExternalGossipCandidate(
                                 record.id(),
                                 record.type(),
                                 record.createdGameTime(),
-                                record.ageTicks(gameTime(server)),
+                                record.ageTicks(now),
                                 community.asString(),
                                 metadata.name(),
                                 definition.gossip().tone().orElse(""),
@@ -733,9 +779,10 @@ public final class McaReputationApi {
     /** Records one deed. The only way to change canonical standing (§8, §18). */
     public static ReputationResult record(ReputationRequest request) {
         if (request != null && !integrationEnabled(request.source())) {
-            return ReputationResult.rejected(ReputationResult.Reason.DISABLED, request.community());
+            return TownsteadIntake.deed(request,
+                    ReputationResult.rejected(ReputationResult.Reason.DISABLED, request.community()), true);
         }
-        return ReputationService.record(request);
+        return TownsteadIntake.deed(request, ReputationService.record(request), false);
     }
 
     /**
@@ -751,11 +798,37 @@ public final class McaReputationApi {
      */
     public static DeliveryOutcome deliver(IncidentDelivery delivery) {
         if (delivery != null && !integrationEnabled(delivery.request().source())) {
-            return DeliveryOutcome.of(ReceiptOutcome.REFUSED_DISABLED,
+            return TownsteadIntake.delivery(delivery.request(), DeliveryOutcome.of(ReceiptOutcome.REFUSED_DISABLED,
                     ReputationResult.rejected(ReputationResult.Reason.DISABLED,
-                            delivery.request().community()));
+                            delivery.request().community())), true);
         }
-        return ReputationService.deliver(delivery);
+        return TownsteadIntake.delivery(delivery == null ? null : delivery.request(),
+                ReputationService.deliver(delivery), false);
+    }
+
+    /**
+     * Delivers one explicit companion-owned semantic effect to one community with a durable receipt.
+     * The operation key is scoped by producer namespace, player and community, so a retry cannot
+     * duplicate the local effect and no other community is changed.
+     */
+    public static DeliveryOutcome deliverStandingEffect(MinecraftServer server, UUID player,
+                                                         CommunityKey community, int delta,
+                                                         ResourceLocation source, String operationKey,
+                                                         long producerRevision, String description) {
+        try {
+            ResourceLocation incident = ResourceLocation.fromNamespaceAndPath("mcareputation", "situation_resolved");
+            ReputationRequest request = ReputationRequest.builder(server, player, community, incident, source)
+                    .dedupeKey(operationKey)
+                    .delta(delta)
+                    .context("semantic_effect", description == null ? "" : description)
+                    .build();
+            return deliver(new IncidentDelivery(request, source.getNamespace(), operationKey,
+                    producerRevision));
+        } catch (Throwable throwable) {
+            McaReputation.LOGGER.error("[MCA: Reputation] semantic standing effect delivery failed", throwable);
+            return DeliveryOutcome.of(ReceiptOutcome.REFUSED_INVALID,
+                    ReputationResult.rejected(ReputationResult.Reason.INVALID, community));
+        }
     }
 
     /**
@@ -821,18 +894,22 @@ public final class McaReputationApi {
      */
     public static ReputationResult recordSuperseding(ReputationRequest successor, SupersedeSpec spec) {
         if (successor != null && !integrationEnabled(successor.source())) {
-            return ReputationResult.rejected(ReputationResult.Reason.DISABLED, successor.community());
+            return TownsteadIntake.deed(successor,
+                    ReputationResult.rejected(ReputationResult.Reason.DISABLED, successor.community()), true);
         }
-        return ReputationService.recordSuperseding(successor, spec);
+        return TownsteadIntake.deed(successor, ReputationService.recordSuperseding(successor, spec), false);
     }
 
     /** Moves an incident to a stronger status (§15.2). Idempotent; a weaker status is refused. */
     public static ResolutionResult resolve(MinecraftServer server, UUID player, CommunityKey community,
                                            UUID incident, IncidentStatus status, ResourceLocation source) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolve(server, player, community, incident, status, source, gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolve(server, player, community, incident, status, source, gameTime(server)),
+                false);
     }
 
     /** Resolves whichever incident a selector picks — server-side and deterministic (§29.6). */
@@ -840,10 +917,12 @@ public final class McaReputationApi {
                                                      CommunityKey community, IncidentQuery selector,
                                                      IncidentStatus status, ResourceLocation source) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolveBySelector(server, player, community, selector, status, source,
-                gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolveBySelector(server, player, community, selector, status, source,
+                        gameTime(server)), false);
     }
 
     /**
@@ -857,10 +936,12 @@ public final class McaReputationApi {
                                                      SpeakerContext speaker, IncidentStatus status,
                                                      ResourceLocation source) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolveBySelector(server, player, community, selector, speaker, status,
-                source, gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolveBySelector(server, player, community, selector, speaker, status,
+                        source, gameTime(server)), false);
     }
 
     /**
@@ -878,10 +959,12 @@ public final class McaReputationApi {
                                                 UUID incidentId, IncidentStatus status,
                                                 ResourceLocation source, String operationKey) {
         if (!integrationEnabled(source)) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
+            return TownsteadIntake.resolution(server, source, community,
+                    ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED), true);
         }
-        return ReputationService.resolveBound(server, player, community, incidentId, status, source,
-                operationKey, gameTime(server));
+        return TownsteadIntake.resolution(server, source, community,
+                ReputationService.resolveBound(server, player, community, incidentId, status, source,
+                        operationKey, gameTime(server)), false);
     }
 
     // ------------------------------------------------------------------
@@ -1253,13 +1336,19 @@ public final class McaReputationApi {
      */
     public static ProfiledDeliveryResult deliverProfiled(ProfiledDelivery delivery) {
         if (delivery != null && !integrationEnabled(delivery.delivery().request().source())) {
-            return ProfiledDeliveryResult.withoutProfile(
+            ProfiledDeliveryResult refused = ProfiledDeliveryResult.withoutProfile(
                     DeliveryOutcome.of(ReceiptOutcome.REFUSED_DISABLED,
                             ReputationResult.rejected(ReputationResult.Reason.DISABLED,
                                     delivery.delivery().request().community())),
                     ProfileAvailability.DISABLED);
+            TownsteadIntake.delivery(delivery.delivery().request(), refused.outcome(), true);
+            return refused;
         }
-        return ReputationService.deliverProfiled(delivery);
+        ProfiledDeliveryResult result = ReputationService.deliverProfiled(delivery);
+        if (delivery != null && delivery.delivery() != null && result != null) {
+            TownsteadIntake.delivery(delivery.delivery().request(), result.outcome(), false);
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------
@@ -1325,6 +1414,79 @@ public final class McaReputationApi {
         ReputationService.unregisterMirror(mirror);
     }
 
+    public static Optional<StandingRegistration> registerStandingConsumer(MinecraftServer server, StandingConsumer consumer) {
+        try {
+            if (server == null || consumer == null || !server.isSameThread()) return Optional.empty();
+            ReputationSavedData data = ReputationSavedData.get(server);
+            if (!data.writable() || !data.standingOutbox().register(consumer)) return Optional.empty();
+            data.setDirty();
+            return data.standingOutbox().registration(consumer.id());
+        } catch (Throwable throwable) {
+            McaReputation.LOGGER.error("[MCA: Reputation] standing consumer registration failed", throwable);
+            return Optional.empty();
+        }
+    }
+
+    public static void unregisterStandingConsumer(MinecraftServer server, ResourceLocation consumerId) {
+        try {
+            if (server != null && consumerId != null && server.isSameThread()) {
+                ReputationSavedData.get(server).standingOutbox().unregister(consumerId);
+            }
+        } catch (Throwable throwable) {
+            McaReputation.LOGGER.error("[MCA: Reputation] standing consumer removal failed", throwable);
+        }
+    }
+
+    public static StandingDeliveryBatch pollStandingChanges(MinecraftServer server, ResourceLocation consumerId,
+                                                             UUID epoch, long after, int limit) {
+        try {
+            if (server == null || !server.isSameThread()) return invalidBatch(epoch);
+            return ReputationSavedData.get(server).standingOutbox().poll(consumerId, epoch, after, limit);
+        } catch (Throwable throwable) {
+            McaReputation.LOGGER.error("[MCA: Reputation] standing outbox poll failed", throwable);
+            return invalidBatch(epoch);
+        }
+    }
+
+    public static StandingAckResult ackStandingChanges(MinecraftServer server, ResourceLocation consumerId,
+                                                       UUID epoch, long through) {
+        try {
+            if (server == null || !server.isSameThread()) return StandingAckResult.INVALID;
+            ReputationSavedData data = ReputationSavedData.get(server);
+            StandingAckResult result = data.standingOutbox().acknowledge(
+                    consumerId, epoch, through, data.writable());
+            if (result == StandingAckResult.ACCEPTED) data.setDirty();
+            return result;
+        } catch (Throwable throwable) {
+            McaReputation.LOGGER.error("[MCA: Reputation] standing outbox acknowledgement failed", throwable);
+            return StandingAckResult.INVALID;
+        }
+    }
+
+    /**
+     * Persists this mod's canonical store when the standing journal has unpublished entries or cursor
+     * changes. Consumers call this before polling so delivery need not wait for a broad world autosave;
+     * an unchanged journal performs no IO.
+     */
+    public static boolean flushStandingChanges(MinecraftServer server) {
+        try {
+            if (server == null || !server.isSameThread()) return false;
+            ReputationSavedData data = ReputationSavedData.get(server);
+            if (!data.standingOutbox().needsDurableSave()) return true;
+            data.save(server.getWorldPath(LevelResource.ROOT).resolve("data")
+                    .resolve(ReputationSavedData.DATA_NAME + ".dat").toFile(), server.registryAccess());
+            return !data.standingOutbox().needsDurableSave();
+        } catch (Throwable throwable) {
+            McaReputation.LOGGER.error("[MCA: Reputation] standing outbox flush failed", throwable);
+            return false;
+        }
+    }
+
+    private static StandingDeliveryBatch invalidBatch(UUID epoch) {
+        return new StandingDeliveryBatch(StandingDeliveryBatch.Status.INVALID,
+                epoch == null ? new UUID(0L, 0L) : epoch, 0L, 0L, List.of());
+    }
+
     /**
      * Registers a legacy import provider (§32.2), consulted at each login and by
      * {@code /mcareputation migrate}. This is the supported registration path — companions must not
@@ -1388,9 +1550,13 @@ public final class McaReputationApi {
      * communities age on one clock — otherwise an incident's decay would depend on which dimension the
      * player happened to be standing in when it was queried.
      */
-    private static long gameTime(MinecraftServer server) {
+    private static long gameTime(@Nullable MinecraftServer server) {
+        if (server == null) {
+            return 0L;
+        }
         try {
-            return server.overworld().getGameTime();
+            ServerLevel overworld = server.overworld();
+            return overworld == null ? 0L : overworld.getGameTime();
         } catch (Throwable t) {
             return 0L;
         }

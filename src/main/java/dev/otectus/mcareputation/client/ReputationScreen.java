@@ -1,5 +1,6 @@
 package dev.otectus.mcareputation.client;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.api.VillagerOpinion;
 import dev.otectus.mcareputation.incident.IncidentVisibility;
@@ -9,7 +10,6 @@ import dev.otectus.mcareputation.reputation.ReputationMath;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Renderable;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -72,7 +72,7 @@ public final class ReputationScreen extends Screen {
     /** The progress track, its caption, and a little air below. */
     private static final int PROGRESS_GAP = GuiTextures.PROGRESS_HEIGHT + 1 + LINE + 2;
     /** Rule, ledger label, and the gaps around them, between the header and the well. */
-    private static final int LABEL_BLOCK = GuiTextures.RULE_HEIGHT + 3 + LINE + 1;
+    private static final int LABEL_BLOCK = GuiTextures.RULE_HEIGHT + 3 + LINE + 2;
 
     /** Height reserved at the foot of the panel for the button strip. */
     private static final int FOOTER_HEIGHT = 26;
@@ -143,6 +143,7 @@ public final class ReputationScreen extends Screen {
     private int panelTop;
     private int panelWidth;
     private int panelHeight;
+    private int headerTop;
     private int headerBottom;
     private int wellLeft;
     private int wellRight;
@@ -194,10 +195,12 @@ public final class ReputationScreen extends Screen {
 
     @Override
     protected void init() {
+        int bannerAllowance = height >= 232 ? 14 : 0;
         panelWidth = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, width - 2 * PADDING));
-        panelHeight = Math.min(height - 2 * PADDING, 200);
+        panelHeight = Math.min(height - 2 * PADDING - bannerAllowance, 212);
         panelLeft = (width - panelWidth) / 2;
-        panelTop = (height - panelHeight) / 2;
+        panelTop = (height - panelHeight) / 2 + bannerAllowance / 2;
+        headerTop = panelTop >= 14 ? 16 : HEADER_TOP;
 
         Optional<ReputationNetwork.SelectedDetail> detail = ClientReputationData.selected();
         syncSelectedIndex();
@@ -205,7 +208,7 @@ public final class ReputationScreen extends Screen {
         int textWidth = panelWidth - 2 * PADDING;
         headerLines.clear();
         detail.ifPresent(selected -> layoutHeader(selected, textWidth));
-        headerBottom = panelTop + HEADER_TOP;
+        headerBottom = panelTop + headerTop;
         for (HeaderLine line : headerLines) {
             headerBottom += line.height();
         }
@@ -215,7 +218,7 @@ public final class ReputationScreen extends Screen {
         wellBottom = panelTop + panelHeight - FOOTER_HEIGHT;
         // The well takes what is left below the header, but never so little that a line of text
         // would be clipped: at punishing GUI scales it climbs into the header instead (§28.2).
-        wellTop = Math.max(panelTop + HEADER_TOP,
+        wellTop = Math.max(panelTop + headerTop,
                 Math.min(headerBottom + LABEL_BLOCK, wellBottom - MIN_WELL_HEIGHT));
         hasWell = wellBottom - wellTop >= MIN_WELL_HEIGHT;
         listTop = wellTop + 2;
@@ -289,18 +292,16 @@ public final class ReputationScreen extends Screen {
         // and Done win, and no control at all beats one drawn over another.
         if (!selectionStale && ProfilePresentation.hasDetails(ClientReputationData.profile())) {
             Component label = ProfilePresentation.detailsToggle(ClientReputationData.profileExpanded());
-            int toggleWidth = Math.min(90, font.width(label) + 8);
+            int toggleWidth = Math.min(100, font.width(label) + 22);
             if (footerTextRight - cursorX >= toggleWidth + FOOTER_GAP) {
-                addRenderableWidget(Button.builder(label, button -> toggleDetails())
-                        .bounds(cursorX, arrowY, toggleWidth, BUTTON_HEIGHT)
-                        .build());
+                addRenderableWidget(StonebornButton.withIcon(cursorX, arrowY, toggleWidth, BUTTON_HEIGHT,
+                        label, GuiTextures.Icon.QUILL, null, button -> toggleDetails()));
                 cursorX += toggleWidth + FOOTER_GAP;
                 footerTextLeft = cursorX;
             }
         }
-        addRenderableWidget(Button.builder(CommonComponentsCompat.done(), button -> onClose())
-                .bounds(closeLeft, panelTop + panelHeight - 22, closeWidth, BUTTON_HEIGHT)
-                .build());
+        addRenderableWidget(StonebornButton.plain(closeLeft, panelTop + panelHeight - 22, closeWidth,
+                BUTTON_HEIGHT, CommonComponentsCompat.done(), button -> onClose()));
 
         // Once per screen open, not once per rebuild: an empty reply rebuilds the widgets, and asking
         // again from every rebuild turned "you have no standing anywhere" into an endless poll. Only
@@ -412,37 +413,37 @@ public final class ReputationScreen extends Screen {
                 : Component.literal(detail.name());
         headerLines.add(new HeaderLine(
                 communityName.copy().withStyle(ChatFormatting.BOLD).getVisualOrderText(),
-                GuiPalette.TEXT, NAME_GAP));
+                GuiPalette.TITLE_GOLD, NAME_GAP));
 
         // The dimension only earns a line when it is not the overworld, where it would be noise.
         String dimension = detail.key().dimension().toString();
         if (!"minecraft:overworld".equals(dimension)) {
             headerLines.add(new HeaderLine(Component.literal(dimension).getVisualOrderText(),
-                    GuiPalette.TEXT_MUTED, LINE));
+                    GuiPalette.PANEL_MUTED, LINE));
         }
 
         Component tierLine = McaReputationConfig.showExactScore()
                 ? Component.translatable("mcareputation.screen.tier_with_score", detail.tierName(),
                         detail.score())
                 : Component.translatable("mcareputation.screen.tier", detail.tierName());
-        headerLines.add(new HeaderLine(tierLine.getVisualOrderText(), GuiPalette.TEXT, TIER_GAP));
+        headerLines.add(new HeaderLine(tierLine.getVisualOrderText(), GuiPalette.PANEL_TEXT, TIER_GAP));
 
         // The tier's authored description — one quiet line of what this standing means here.
         if (detail.tierDescription().isPresent()) {
             List<FormattedCharSequence> description =
                     font.split(detail.tierDescription().get(), textWidth);
             headerLines.add(new HeaderLine(description.isEmpty() ? null : description.get(0),
-                    GuiPalette.TEXT_MUTED, LINE));
+                    GuiPalette.PANEL_MUTED, LINE));
         }
 
         // What the one villager the player is looking at makes of them, when the server sent it --
         // and which village that view is about, so it cannot be read as a general opinion.
         boolean showOpinion = McaReputationConfig.showVillagerOpinion() && !selectionStale;
         opinionLine(detail.opinion(), showOpinion).ifPresent(line -> {
-            headerLines.add(new HeaderLine(line.getVisualOrderText(), GuiPalette.TEXT_MUTED, LINE));
+            headerLines.add(new HeaderLine(line.getVisualOrderText(), GuiPalette.PANEL_MUTED, LINE));
             relationshipLine(detail.opinion(), showOpinion, communityName).ifPresent(relationship ->
                     headerLines.add(new HeaderLine(relationship.getVisualOrderText(),
-                            GuiPalette.TEXT_MUTED, LINE)));
+                            GuiPalette.PANEL_MUTED, LINE)));
         });
 
         // The two lines §18.1 puts in the concise default: how well known the player is here, and
@@ -455,12 +456,12 @@ public final class ReputationScreen extends Screen {
                                 McaReputationConfig.showRecognition(),
                                 McaReputationConfig.showExactProfileValues())
                         .ifPresent(line -> headerLines.add(new HeaderLine(
-                                line.getVisualOrderText(), GuiPalette.TEXT, LINE)));
+                                line.getVisualOrderText(), GuiPalette.PANEL_TEXT, LINE)));
                 ProfilePresentation.knownForLine(profile.get(), McaReputationConfig.showKnownFor())
                         .ifPresent(line -> {
                             List<FormattedCharSequence> wrapped = font.split(line, textWidth);
                             if (!wrapped.isEmpty()) {
-                                headerLines.add(new HeaderLine(wrapped.get(0), GuiPalette.TEXT, LINE));
+                                headerLines.add(new HeaderLine(wrapped.get(0), GuiPalette.PANEL_TEXT, LINE));
                             }
                         });
             }
@@ -472,7 +473,7 @@ public final class ReputationScreen extends Screen {
             Component titles = titleLine(detail.titles(), ClientReputationData.globalTitles());
             List<FormattedCharSequence> lines = font.split(titles, textWidth);
             for (int i = 0; i < Math.min(2, lines.size()); i++) {
-                headerLines.add(new HeaderLine(lines.get(i), GuiPalette.TEXT, LINE));
+                headerLines.add(new HeaderLine(lines.get(i), GuiPalette.PANEL_TEXT, LINE));
             }
         }
     }
@@ -685,12 +686,16 @@ public final class ReputationScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // 1.21.1 takes the pointer and partial tick too; the old one-argument form is gone.
-        // This is the ONLY background pass. Screen.render() would call renderBackground again,
-        // and in 1.21 that runs the blur post-effect over everything already drawn - the panel
-        // and its text included - so the widgets are rendered directly instead of via super.
-        renderBackground(graphics, mouseX, mouseY, partialTick);
+        // Screen.render() in 1.21.1 runs renderBackground() (and its blur pass) before drawing
+        // widgets, which would blur over the panel drawn below. Draw our dimmed backdrop and
+        // widgets directly instead of via super.render().
+        GuiTextures.backdropDim(graphics, width, height);
         GuiTextures.panel(graphics, panelLeft, panelTop, panelWidth, panelHeight);
+        if (panelTop >= 14) {
+            GuiTextures.titleBanner(graphics, font, panelLeft + panelWidth / 2, panelTop - 10,
+                    panelWidth - 28, title, GuiTextures.Icon.LAUREL);
+        }
+        RenderSystem.disableBlend();
 
         Optional<ReputationNetwork.SelectedDetail> detail = ClientReputationData.selected();
         if (detail.isEmpty()) {
@@ -719,19 +724,19 @@ public final class ReputationScreen extends Screen {
         List<FormattedCharSequence> lines = font.split(message, textWidth);
         int y = panelTop + panelHeight / 2 - (lines.size() * LINE) / 2;
         for (FormattedCharSequence line : lines) {
-            graphics.drawString(font, line, panelLeft + PADDING, y, GuiPalette.TEXT_MUTED, false);
+            graphics.drawString(font, line, panelLeft + PADDING, y, GuiPalette.PANEL_MUTED, true);
             y += LINE;
         }
     }
 
     private void renderHeader(GuiGraphics graphics, ReputationNetwork.SelectedDetail detail) {
         int x = panelLeft + PADDING;
-        int y = panelTop + HEADER_TOP;
+        int y = panelTop + headerTop;
         for (HeaderLine line : headerLines) {
             if (line.text() == null) {
                 renderProgress(graphics, detail, x, y, panelWidth - 2 * PADDING);
             } else {
-                graphics.drawString(font, line.text(), x, y, line.colour(), false);
+                graphics.drawString(font, line.text(), x, y, line.colour(), true);
             }
             y += line.height();
         }
@@ -757,7 +762,7 @@ public final class ReputationScreen extends Screen {
                     detail.nextTierName().orElse(Component.empty()));
         }
         graphics.drawString(font, caption, x, y + GuiTextures.PROGRESS_HEIGHT + 1,
-                GuiPalette.TEXT_MUTED, false);
+                GuiPalette.PANEL_MUTED, true);
     }
 
     private void renderDeeds(GuiGraphics graphics) {
@@ -767,8 +772,9 @@ public final class ReputationScreen extends Screen {
         if (wellTop - LABEL_BLOCK >= headerBottom) {
             GuiTextures.separator(graphics, panelLeft + PADDING, wellTop - LABEL_BLOCK,
                     panelWidth - 2 * PADDING);
+            GuiTextures.icon(graphics, GuiTextures.Icon.LEDGER, panelLeft + PADDING, wellTop - LINE - 2, 10);
             graphics.drawString(font, Component.translatable("mcareputation.screen.deeds"),
-                    panelLeft + PADDING, wellTop - LINE - 1, GuiPalette.TEXT, false);
+                    panelLeft + PADDING + 13, wellTop - LINE - 1, GuiPalette.TITLE_GOLD, true);
         }
 
         if (!hasWell) {
@@ -842,7 +848,7 @@ public final class ReputationScreen extends Screen {
             label = Component.translatable("mcareputation.screen.page",
                     ClientReputationData.page() + 1, ClientReputationData.pageCount(),
                     ClientReputationData.totalCommunities());
-        } else if (communities.size() > 1) {
+        } else if (communities.size() > 1 && selectedCommunityIndex != SelectorMath.NOT_IN_LIST) {
             label = Component.translatable("mcareputation.screen.community_index",
                     selectedCommunityIndex + 1, communities.size());
         } else {
@@ -859,7 +865,7 @@ public final class ReputationScreen extends Screen {
             return;
         }
         graphics.drawString(font, lines.get(0), footerTextLeft, panelTop + panelHeight - 17,
-                GuiPalette.TEXT_MUTED, false);
+                GuiPalette.PANEL_MUTED, true);
     }
 
     // ----------------------------------------------------------------- input
@@ -871,7 +877,8 @@ public final class ReputationScreen extends Screen {
      */
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double deltaX, double deltaY) {
-        if (mouseY >= listTop && mouseY <= listBottom) {
+        if (hasWell && mouseX >= wellLeft && mouseX <= grooveX + SCROLL_CHANNEL
+                && mouseY >= listTop && mouseY <= listBottom) {
             scroll = ScrollMath.clampScroll(scroll - deltaY * LINE * 2, contentHeight,
                     listBottom - listTop);
             return true;

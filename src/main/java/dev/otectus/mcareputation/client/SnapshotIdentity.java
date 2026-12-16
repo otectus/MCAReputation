@@ -44,7 +44,11 @@ final class SnapshotIdentity {
 
     /** Whether a reply carrying this stamp still answers what the screen is asking. */
     boolean accepts(int replyId) {
-        return replyId == UNSOLICITED || replyId == outstanding;
+        if (replyId == UNSOLICITED) {
+            outstanding = UNSOLICITED;
+            return true;
+        }
+        return replyId == outstanding;
     }
 
     /** The stamp of the request currently outstanding; {@link #UNSOLICITED} before the first one. */

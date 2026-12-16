@@ -46,9 +46,9 @@ import java.util.UUID;
  * are independent of each other and of it, so keeping them apart means neither file has to be read to
  * understand the other, and a deed can be switched off in config without touching assault detection.
  *
- * <p>Every hook follows the same gate order as §20's: cheap config reads, then the authority claim,
- * then any reflective MCA test. The claim is checked before the MCA question for the same reason it
- * is there — a claimed kind should cost a list read, not a reflective lookup.
+ * <p>Every hook filters non-qualifying entities and missing attribution before consulting
+ * {@link CoreIncidentAuthorities#isClaimed}, so non-villager entities and unrelated deaths do not
+ * pay companion authority checks.
  *
  * <p>Stateless by construction. The anti-farm rules live entirely in {@link DeedKeys}, which the
  * ledger's own dedupe then enforces, so nothing here has to be swept, reset, or reasoned about across
@@ -90,9 +90,6 @@ public final class ReputationDeedEvents {
         if (!McaReputationConfig.enabled() || !McaReputationConfig.coreRescueEnabled()) {
             return;
         }
-        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_RESCUE)) {
-            return;
-        }
         if (!(dead instanceof Mob mob) || !(dead instanceof Enemy)) {
             return;
         }
@@ -100,8 +97,11 @@ public final class ReputationDeedEvents {
         if (responsible.isEmpty()) {
             return;
         }
-        Optional<LivingEntity> threatened = threatenedVillager(mob);
+        Optional<LivingEntity> threatened = threatenedVillager(level, mob);
         if (threatened.isEmpty()) {
+            return;
+        }
+        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_RESCUE)) {
             return;
         }
         ServerPlayer player = responsible.get();
@@ -130,7 +130,7 @@ public final class ReputationDeedEvents {
                 .dedupeKey(DeedKeys.rescue(player.getUUID(), villager.getUUID(),
                         DeedKeys.bucket(gameTime, McaReputationConfig.rescueCoalesceTicks())))
                 .subject(IncidentSubject.villager(villager.getUUID(),
-                        McaCompat.villagerName(villager).orElse(""), "rescued"))
+                        McaCompat.villagerName(villager).orElse(""), "beneficiary"))
                 .witnesses(witnesses)
                 .context(BuiltinIncidents.CONTEXT_THREAT, EntityType.getKey(mob.getType()).toString())
                 .gameTime(gameTime)
@@ -140,17 +140,15 @@ public final class ReputationDeedEvents {
         ReputationGameplayEvents.cacheMetadata(level, player.getUUID(), community, gameTime);
     }
 
-    /** The villager this mob was a danger to, if the death can honestly be called a rescue. */
-    private static Optional<LivingEntity> threatenedVillager(Mob mob) {
-        LivingEntity target = mob.getTarget();
-        if (McaCompat.isLivingMcaVillager(target)) {
-            return Optional.of(target);
+    /** The villager (or bridged guard/recruit person) this mob was a danger to, if killing it counts as a rescue. */
+    private static Optional<LivingEntity> threatenedVillager(ServerLevel level, Mob mob) {
+        Optional<LivingEntity> directTarget = McaCompat.resolveSocialMcaVillager(level, mob.getTarget());
+        if (directTarget.isPresent()) {
+            return directTarget;
         }
-        LivingEntity struck = mob.getLastHurtMob();
-        if (McaCompat.isLivingMcaVillager(struck)
-                && mob.tickCount - mob.getLastHurtMobTimestamp()
-                        <= McaReputationConfig.rescueThreatWindowTicks()) {
-            return Optional.of(struck);
+        if (mob.tickCount - mob.getLastHurtMobTimestamp()
+                <= McaReputationConfig.rescueThreatWindowTicks()) {
+            return McaCompat.resolveSocialMcaVillager(level, mob.getLastHurtMob());
         }
         return Optional.empty();
     }
@@ -180,9 +178,6 @@ public final class ReputationDeedEvents {
         if (!McaReputationConfig.enabled() || !McaReputationConfig.coreCureEnabled()) {
             return;
         }
-        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_CURE)) {
-            return;
-        }
         if (!(zombie instanceof ZombieVillager)) {
             return;
         }
@@ -190,12 +185,15 @@ public final class ReputationDeedEvents {
         if (!McaCompat.isMcaVillager(outcome)) {
             return;
         }
+        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_CURE)) {
+            return;
+        }
         Optional<UUID> curer = conversionPlayer(zombie);
         if (curer.isEmpty()) {
             return;
         }
         ServerPlayer player = level.getServer().getPlayerList().getPlayer(curer.get());
-        if (player == null) {
+        if (!ReputationGameplayEvents.isRealPlayer(player)) {
             return;
         }
         Optional<CommunityKey> maybeCommunity = CommunityResolver.resolve(outcome);
@@ -215,7 +213,7 @@ public final class ReputationDeedEvents {
                 // so the pair is the whole identity of the deed.
                 .dedupeKey(DeedKeys.cure(player.getUUID(), outcome.getUUID()))
                 .subject(IncidentSubject.villager(outcome.getUUID(),
-                        McaCompat.villagerName(outcome).orElse(""), "cured"))
+                        McaCompat.villagerName(outcome).orElse(""), "beneficiary"))
                 .witnesses(witnesses)
                 .gameTime(gameTime)
                 .build();
@@ -261,6 +259,7 @@ public final class ReputationDeedEvents {
             return;
         }
         if (!(event.getEntity() instanceof ServerPlayer player)
+                || !ReputationGameplayEvents.isRealPlayer(player)
                 || !(player.level() instanceof ServerLevel level)) {
             return;
         }
@@ -285,7 +284,8 @@ public final class ReputationDeedEvents {
         MinecraftServer server = level.getServer();
         long gameTime = server.overworld().getGameTime();
 
-        CommunityMetadata metadata = CommunityResolver.readMetadata(level, community, gameTime);
+        CommunityMetadata metadata = ReputationService.communityMetadata(
+                server, player.getUUID(), community, gameTime);
         Set<UUID> witnesses = WitnessResolver.resolve(level, player.position(), player, null, false);
 
         ReputationRequest request = ReputationRequest
@@ -319,6 +319,7 @@ public final class ReputationDeedEvents {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onPlayerKilled(LivingDeathEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer victim)
+                || !ReputationGameplayEvents.isRealPlayer(victim)
                 || !(victim.level() instanceof ServerLevel level)) {
             return;
         }

@@ -8,35 +8,37 @@ Machine-generated map of this mod. Read this first when picking the project up.
 
 | | |
 |---|---|
+| Loader | neoforge-1.21.1 |
 | Minecraft | 1.21.1 |
-| Forge | ? |
+| NeoForge | 21.1.249 |
 | Java | 21 |
 | Gradle | 9.2.1 |
-| ForgeGradle | ? |
-| Mappings | ? ? |
-| Parchment plugin | no |
-| Mixins | no |
+| ModDevGradle | 2.0.146 |
+| Mappings | Mojmap + Parchment |
+| Mixins | yes |
 | Datagen wired into resources | no |
 
 ## Source layout
 
 ```
 dev.otectus.mcareputation                            3 files
-dev.otectus.mcareputation.api                        29 files
+dev.otectus.mcareputation.api                        38 files
 dev.otectus.mcareputation.api.event                  7 files
 dev.otectus.mcareputation.api.profile                12 files
-dev.otectus.mcareputation.client                     13 files
+dev.otectus.mcareputation.client                     14 files
 dev.otectus.mcareputation.command                    2 files
 dev.otectus.mcareputation.community                  3 files
 dev.otectus.mcareputation.compat                     3 files
+dev.otectus.mcareputation.compat.townstead           9 files
+dev.otectus.mcareputation.compat.townstead.v1        2 files
 dev.otectus.mcareputation.credit                     3 files
-dev.otectus.mcareputation.data                       4 files
+dev.otectus.mcareputation.data                       5 files
 dev.otectus.mcareputation.event                      10 files
 dev.otectus.mcareputation.incident                   15 files
-dev.otectus.mcareputation.network                    7 files
+dev.otectus.mcareputation.network                    8 files
 dev.otectus.mcareputation.profile                    8 files
 dev.otectus.mcareputation.reputation                 20 files
-dev.otectus.mcareputation.state                      10 files
+dev.otectus.mcareputation.state                      12 files
 dev.otectus.mcareputation.util                       3 files
 ```
 
@@ -46,19 +48,19 @@ dev.otectus.mcareputation.util                       3 files
 
 | id | field | type | declared in |
 |---|---|---|---|
-| `standing` | `—` | `—` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
+| `standing` | `STANDING_CONDITION` | `LootItemConditionType, LootItemConditionType` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
 
 ### Trigger Type (1)
 
 | id | field | type | declared in |
 |---|---|---|---|
-| `tier_reached` | `—` | `—` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
+| `tier_reached` | `TIER_REACHED` | `CriterionTrigger<?>, TierReachedTrigger` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
 
 ### Command Argument Type (1)
 
 | id | field | type | declared in |
 |---|---|---|---|
-| `community` | `—` | `—` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
+| `community` | `COMMUNITY_ARGUMENT` | `ArgumentTypeInfo<?, ?>, SingletonArgument...` | src/main/java/dev/otectus/mcareputation/McaReputationMod.java |
 
 ## Data generation
 
@@ -78,11 +80,14 @@ _No datagen providers detected — assets and data JSON are hand-written._
 | block tags | 0 |
 | item tags | 0 |
 | biome modifiers | 0 |
-| lang files | en_us.json |
+| lang files | en_us.json, es_es.json, zh_cn.json |
 
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
 <!-- MODMAP:AUTO:END — everything below is hand-maintained and preserved -->
+
+
+
 
 
 > **What the generator could not see.** `modmap.py` reads a Forge/ForgeGradle build, so the rows it
@@ -91,7 +96,7 @@ Run `check_mod.py` for a full consistency check (missing models, lang keys, text
 > `src/main/resources/META-INF/neoforge.mods.toml`. All version strings are in `gradle.properties`.
 >
 > The "3 registered entries" count is correct and complete: this mod registers a loot condition type,
-> an advancement trigger type, and a command argument type, and nothing else. It adds no blocks,
+> an advancement trigger type, and a command argument type (`COMMUNITY_ARGUMENT`), and nothing else. It adds no blocks,
 > items, entities, or recipes — which is why every resource row above is zero. The five network
 > payloads are registered through `PayloadRegistrar`, not a `DeferredRegister`, so the generator does
 > not list them; they are `RequestSnapshotC2S`, `SnapshotS2C`, `OpenScreenS2C`, `ChangeS2C` and
@@ -107,45 +112,87 @@ Run `check_mod.py` for a full consistency check (missing models, lang keys, text
 
 ## Current focus
 
-Parity with the Forge `main` line. 0.6.0 is ported (public profiles: the facet and recognition schema,
-frozen per-deed evidence, save format 3 with resumable legacy enrichment, profile aging through the
-reconciliation gate, the `api.profile` surface and its change event, knowledge-filtered villager
-interpretation, protocol 6 with the bounded profile subpayload, the screen's profile block, eight
-config keys and four debug subcommands). 0.5.0's reliability pass is beneath it.
+0.7.0 brings the 1.21.1 NeoForge port to full parity with Forge 0.7.0 (Stoneborn charcoal/slate-grey and
+weathered-parchment 256×256 GUI atlas, `StonebornButton`, `GuiTextures` repeating nine-slice helper,
+`GuiPalette`, `ReputationScreen` title banner and parchment deed well, `SpriteButton`,
+`ReputationTierToast` plaque, `tools/generate_cinematic_reputation_textures.py`, `StonebornGuiThemeTest`,
+and synced `docs/`). Beneath it: 0.6.6 (enum config canonicalization for Jupiter), 0.6.5 / 0.6.4 (live/cached
+MCA village names, `enableCorpsesIntegration`, `CompanionFallbackProfiles`, `"public"` visibility alias,
+`mcamobcompat_hostile` & `mcamobcompat:proxy` handling, `FakePlayer` filtering, `Runic Skills` optional
+ordering, repeat-credit/policy-snapshot/read-only/feedback/snapshot-race/Standing-button fixes; see
+`docs/PORT_PARITY.md`).
+
+Beneath it: 0.6.3 (Standing button corner config), 0.6.2 (Townstead 0.8.x first stage — optional
+`compat/townstead` adapter, `enableTownsteadIntegration`, `/mcareputation debug townstead`, readable deed
+lines), 0.6.1 (standing journal + format 4 durable save + audit remediation), and 0.6.0 (public profiles
++ protocol 6). No NeoForge Townstead 0.8.x is published yet, so the adapter has only met Townstead 0.7.6
+at runtime (reported unsupported, as designed).
 
 ## Roadmap
 
 - [ ] Run the `PRODUCTION_TESTS.md` matrix against built jars; nothing in it has been executed. The
       0.6.0 additions to it are the 0.5.0-client-against-0.6.0-server pairing gate, the profile screen,
-      and the format-2-to-3 migration with legacy enrichment on a real world.
+      and the format-2-to-3 migration with legacy enrichment on a real world. 0.6.1 adds the
+      format-3-to-4 upgrade of a real world and a journal consumer polling and acknowledging across a
+      restart; no NeoForge consumer exists yet, so the journal is exercised only by `StandingOutboxTest`.
 - [ ] Companion parity: the NeoForge branches of Quests and Conversations have not been recompiled
       against this build. API version `2` is unchanged and the surface is additive, so they should
       need nothing, but that is an expectation rather than a result.
+- [ ] When Townstead publishes a NeoForge 0.8.x (and the MCA 7.7.37 it pins), run the Forge
+      branch's Townstead gates here (`PRODUCTION_TESTS.md` §8 on Forge) and compare its api.v1 classes
+      with `libs/api/townstead-api-*-v1.jar`, which was built from source.
 - [ ] Re-audit `McaReflect`'s surface if `mca_version` moves; `mca_jar_sha256` pins what was audited.
       Note the surface now has two tiers, and the optional one (`getProfessionId`) is audited against
       the pin as well — "optional" describes the degradation, not the audit.
 
 ## Decisions
 
+- **Townstead is read, never produced for** (as on Forge). Townstead's own `ReputationDeeds` files its three
+  deeds under `townstead:deeds`; this mod gates them (`enableTownsteadIntegration`), tallies how each was
+  answered (`compat/townstead/TownsteadIntake`, in memory, per world) and renders them, but registers no
+  second producer and no Chronicle projection until Townstead offers a hand-over.
+- **Only `compat/townstead/v1` names a Townstead type**, compiled against `libs/api/townstead-api-*-v1.jar`
+  and loaded by name from `TownsteadBridge` after `ModList` reports Townstead; the rest of `compat/townstead`
+  names none. `OptionalClassloadTest` and `checkJarContents` enforce it. The jar is built from the pinned
+  source commit for NeoForge (`buildTownsteadApi`), because no NeoForge Townstead 0.8.0 is published;
+  `extractTownsteadApi -PtownsteadPublishedJar=<jar>` replaces it with the release's classes once one is.
+  The tests load a `FMLModType: GAMELIBRARY` copy so its Minecraft types link against the game layer's.
+- **The Townstead deed presentation rule retires itself** (`compat/townstead/TownsteadDeedPresentation`, as
+  on Forge): only the three ids, only under Townstead 0.8.0's own display key with no arguments, only with no
+  subjects. The record keeps the canonical building id; the label is `buildingType.<id>` on the client.
+- **The Townstead and companion parity work is locked to the Forge tree, not just copied from it.**
+  `ForgeTreeParityTest` compares the adapter, `IncidentDisplay`, `CompanionFallbackProfiles`, companion
+  constants and optional `mods.toml` entries, the Townstead tests, all three locales, the switch, the
+  diagnostic, the API gate's intake calls, the metadata entry, the shared pins and `docs/TOWNSTEAD.md`'s
+  sections with `../../MCAReputation` after exactly the listed platform substitutions; it skips in a clone
+  without the Forge tree. `LocaleParityTest` keeps `es_es` and `zh_cn` key-for-key and argument-for-argument
+  with `en_us`.
+
 - **Ported semantically, never cherry-picked.** `NeoForgePortLintTest` bans the Forge idioms by name
   in both `src/main` and `src/test`, so a cherry-pick fails the suite rather than the compiler. The
   per-idiom translation table is in `CLAUDE.md`.
 - **Public API version is `2` here and `1` on Forge.** The `api.event` types extend
   `net.neoforged.bus.api.Event`, so a bridge compiled against the Forge artifact does not link. The
-  number tracks the platform, not the method set; the 0.5.0 and 0.6.0 additions are both additive and
-  neither moved it. `verifyApiJarLinkage` compiles a consumer against **`b70f320`'s** api jar — this
+  number tracks the platform, not the method set; the 0.5.0, 0.6.0 and 0.6.1 additions are all
+  additive and none moved it. `verifyApiJarLinkage` compiles a consumer against **`b70f320`'s** api jar — this
   branch's own 0.5.0 — for exactly that reason: a Forge baseline would fail for a linkage reason that
   says nothing about release compatibility.
 - **Protocol version runs one ahead of Forge** (`"6"` here, `"5"` there for the same release). The two
   channels were never wire-compatible and the numbers are separate lineages rather than a comparison.
   `PayloadRegistrar.versioned(...)` compares the string by equality — so it must move whenever the
   payload shape does, or an older client joins and then mis-reads a payload.
-- **Save format number and bytes match Forge exactly** (`3`). `savePayload`/`loadPayload` are
+- **Save format number and bytes match Forge exactly** (`4`). `savePayload`/`loadPayload` are
   provider-neutral and the 1.21.1 `HolderLookup.Provider` signatures are thin adapters over them;
-  that is what lets the three checked-in Forge fixtures be read directly, and what lets a world cross
-  loaders without a conversion step. The format-3 fixture is a byte-for-byte copy of the Forge file
-  with its SHA-256 pinned in `GoldenSavedDataCompatibilityTest`; regenerating it here would destroy
-  the only evidence that the two loaders agree.
+  that is what lets the four checked-in Forge fixtures be read directly, and what lets a world cross
+  loaders without a conversion step. The format-3 and format-4 fixtures are byte-for-byte copies of the
+  Forge files with their SHA-256s pinned in `GoldenSavedDataCompatibilityTest`; regenerating them here
+  would destroy the only evidence that the two loaders agree.
+- **The world file is saved synchronously, as on Forge** (0.6.1). NeoForge's inherited
+  `SavedData.save(File, Provider)` writes on an IO worker and marks the data clean first, which a
+  journal cannot stand on: a consumer may only acknowledge entries already on disk. The override
+  delegates to `saveDurably`, which writes through `state/DurableDataWriter` and marks the journal
+  durable only after the write returns. Verified on a dedicated server: `save-all` leaves a format-4
+  file with its `standingOutbox` and no stray temporary file.
 - **Profile evidence is frozen onto the deed, and aged on a second clock only the gate moves.** A
   datapack edit changes future deeds and never rewrites one a player already did, so every bound is
   revalidated on load; and because profiles can be frozen while standing keeps ageing,
@@ -160,13 +207,16 @@ config keys and four debug subcommands). 0.5.0's reliability pass is beneath it.
   Forge line). `ReconciliationService.reconcile` persists what it ages but publishes nothing, so a
   read that reaches it bare can absorb a decay step no mirror or scoreboard ever hears about. API
   reads call `ReputationService.reconcileCommunity` / `currentScore` / `effectiveStanding` before
-  looking at a record. This branch has no standing outbox, so mirrors and the event bus are what the
-  step is published to; the Forge line also appends it to its outbox.
+  looking at a record; the step is published to mirrors and the event bus (Forge also appends to its outbox).
 - **The snapshot rate limit defers, never drops** (`network/RequestPacing`, flushed from
   `ReputationFeedback`'s end-of-tick handler), and **a server-pushed screen open sends no request of
   its own** — the snapshot for the named community arrives immediately before `OpenScreenS2C`.
 
 ## Known issues
+
+- Nothing in the Townstead work has run against a Townstead 0.8 on NeoForge: none is published, nor the MCA
+  7.7.37 it pins (`PRODUCTION_TESTS.md` §8, `docs/PORT_PARITY.md`). The player-connected Townstead gates are
+  unrun on both branches.
 
 - **No `PRODUCTION_TESTS.md` gate has been ticked.** Every runtime gate there is still `⬜`,
   including the 0.5.0-client-against-0.6.0-server protocol pairing, the profile screen, the real-world

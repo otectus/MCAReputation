@@ -70,6 +70,35 @@ repositories {
     }
 }
 
+// Townstead's public api.v1 for compat/townstead/v1 (see gradle.properties). Vendored and pinned by
+// SHA-256, so a clean clone builds the adapter offline. A NeoForge jar only: never a Forge one.
+ext.townsteadApiJar = file("libs/api/townstead-api-${townstead_version}-v1.jar")
+
+// The published NeoForge Townstead jar, for TownsteadBindingProbeTest's published-artifact checks and for
+// extractTownsteadApi. Forge resolves its counterpart from Modrinth; no NeoForge Townstead 0.8.0 is published
+// (2026-11-01), so here it is opt-in: -PtownsteadPublishedJar=<jar>. Absent, those checks skip; supplied, they
+// fail on any pin that is missing or wrong.
+ext.townsteadPublishedJar = project.findProperty('townsteadPublishedJar')?.with { file(it) }
+
+// The unit-test JVM boots FML, which loads Minecraft and this mod in its game layer. The vendored jar on
+// the plain test classpath would be loaded by the application class loader instead, and its Minecraft
+// types (ResourceLocation, ServerLevel) would then fail to link against the game layer's copies. A copy
+// marked as a game library is placed beside the mod. Test scope only; never shipped. (MCA: Quests' port
+// does the same for the same reason.)
+def townsteadApiTestJar = tasks.register('townsteadApiTestJar', Jar) {
+    group = 'verification'
+    description = 'The vendored Townstead api.v1 jar as a game-layer library for the unit-test JVM.'
+    dependsOn 'verifyTownsteadApi'
+    from(zipTree(townsteadApiJar)) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
+    archiveFileName = 'townstead-api-test.jar'
+    destinationDirectory = layout.buildDirectory.dir('townstead-api')
+    manifest {
+        attributes('FMLModType': 'GAMELIBRARY', 'Townstead-Source-Commit': townstead_source_commit)
+    }
+}
+
 dependencies {
     // MCA Reborn - a mojmap NeoForge mod jar, so it loads as a real mod under runClient/runServer.
     // (On 1.20.1 it could not: MCA shipped a Forgix-merged universal jar and needed fg.deobf.)
@@ -85,6 +114,13 @@ dependencies {
     implementation("net.conczin.mca:mca-neoforge:${mca_version}") {
         transitive = false
     }
+
+    // Townstead's public api.v1: compile-only for compat/townstead/v1; the tests compile against the same
+    // jar and run against its game-library copy, so the adapter can be exercised against a fake
+    // TownsteadApiV1. Never shipped, never on a run classpath.
+    compileOnly files(townsteadApiJar)
+    testCompileOnly files(townsteadApiJar)
+    testRuntimeOnly files(townsteadApiTestJar)
 
     // Unit tests for the pure (non-MCA) domain: score math, decay, awareness, codecs, NBT round
     // trips, tiers, pruning, migration - plus the port's payload and saved-data compatibility tests.
@@ -116,6 +152,175 @@ test {
     // src/test/resources/fixtures/README.md. Absent, the regeneration test skips itself.
     systemProperty 'mcareputation.regenerateFixtures',
             System.getProperty('mcareputation.regenerateFixtures', 'false')
+
+    // TownsteadBindingProbeTest, with the same properties the Forge branch passes. The published jar is
+    // opt-in here (see townsteadPublishedJar); without one the published-artifact checks skip and the
+    // vendored jar and its source pin are checked. The MCA builds the binding is verified against are this
+    // branch's audited mca_version, the counterpart of Forge's mca_probe_versions.
+    systemProperty 'mcareputation.townstead.published', townsteadPublishedJar?.absolutePath ?: ''
+    systemProperty 'mcareputation.townstead.version', townstead_version
+    systemProperty 'mcareputation.townstead.sha1', townstead_artifact_sha1
+    systemProperty 'mcareputation.townstead.mcaPin', townstead_mca_pin
+    systemProperty 'mcareputation.townstead.apiJar', townsteadApiJar.absolutePath
+    systemProperty 'mcareputation.townstead.sourceCommit', townstead_source_commit
+    systemProperty 'mcareputation.probe.versions', mca_version
+
+    // ForgeTreeParityTest compares the 0.6.2 Townstead work with the Forge tree this branch mirrors, where the
+    // family keeps it (../../MCAReputation, or -PforgeTree=<dir>). A clone of this branch alone skips it.
+    def forgeTree = file(project.findProperty('forgeTree') ?: "${projectDir}/../../MCAReputation")
+    systemProperty 'mcareputation.forgeTree', forgeTree.isDirectory() ? forgeTree.canonicalPath : ''
+    doFirst {
+        if (townsteadPublishedJar != null && !townsteadPublishedJar.isFile()) {
+            throw new GradleException("-PtownsteadPublishedJar=${townsteadPublishedJar} is not a readable jar.")
+        }
+    }
+}
+
+/**
+ * The vendored Townstead api.v1 jar is what compat/townstead/v1 was written and tested against, so a
+ * changed jar is a changed contract. Its SHA-256 is pinned in gradle.properties and checked before
+ * anything compiles against it, and its shape is asserted: the api.v1 entry point present, and nothing
+ * outside com/aetherianartificer/townstead/api/v1/.
+ */
+tasks.register('verifyTownsteadApi') {
+    group = 'verification'
+    description = 'Checks the vendored Townstead api.v1 jar against its pinned SHA-256 and shape.'
+    inputs.file(townsteadApiJar)
+    inputs.property('sha256', townstead_api_jar_sha256)
+    doLast {
+        if (!townsteadApiJar.isFile()) {
+            throw new GradleException("Townstead api.v1 jar missing at ${townsteadApiJar}. Rebuild it from a " +
+                    "Townstead checkout at ${townstead_source_commit}: buildTownsteadApi -PtownsteadApiSources=<checkout>.")
+        }
+        def actual = java.security.MessageDigest.getInstance('SHA-256').digest(townsteadApiJar.bytes)
+                .collect { String.format('%02x', it) }.join('')
+        if (actual != townstead_api_jar_sha256) {
+            throw new GradleException("${townsteadApiJar.name} has SHA-256 ${actual}, but gradle.properties pins " +
+                    "townstead_api_jar_sha256=${townstead_api_jar_sha256}. A changed api.v1 jar is a changed " +
+                    "contract: rebuild it deliberately and update the pin.")
+        }
+        boolean entryPoint = false
+        def foreign = []
+        new java.util.zip.ZipFile(townsteadApiJar).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (!entry.name.endsWith('.class')) return
+                if (entry.name == 'com/aetherianartificer/townstead/api/v1/TownsteadApiV1.class') entryPoint = true
+                if (!entry.name.startsWith('com/aetherianartificer/townstead/api/v1/')) foreign << entry.name
+            }
+        }
+        if (!entryPoint || !foreign.isEmpty()) {
+            throw new GradleException("${townsteadApiJar.name} is not a Townstead api.v1 jar " +
+                    "(entry point present: ${entryPoint}; classes outside api/v1: ${foreign.take(5)}).")
+        }
+    }
+}
+
+tasks.named('compileJava').configure {
+    dependsOn 'verifyTownsteadApi'
+}
+
+/*
+ * Rebuilds libs/api/townstead-api-<version>-v1.jar from a Townstead checkout at townstead_source_commit:
+ * its api/v1 sources only, compiled for Java 21 against this project's NeoForge 1.21.1 classpath, in a
+ * reproducible archive. The checkout's HEAD is checked first. Townstead's own :1.21.1-neoforge:apiJar
+ * cannot be used: it compiles the whole mod against an MCA snapshot jar that is not published.
+ */
+def townsteadApiSources = project.findProperty('townsteadApiSources')
+
+tasks.register('compileTownsteadApi', JavaCompile) {
+    group = 'build setup'
+    description = 'Compiles the api/v1 package of a pinned Townstead checkout (-PtownsteadApiSources).'
+    onlyIf { townsteadApiSources != null }
+    source = townsteadApiSources == null ? files() : fileTree("${townsteadApiSources}/src/main/java") {
+        include 'com/aetherianartificer/townstead/api/v1/**/*.java'
+    }
+    classpath = sourceSets.main.compileClasspath.filter { it != townsteadApiJar }
+    destinationDirectory = layout.buildDirectory.dir('townstead-api/classes')
+    options.encoding = 'UTF-8'
+    options.release = 21
+    options.compilerArgs += ['-proc:none', '-Xlint:none']
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    doFirst {
+        def head = new ProcessBuilder('git', 'rev-parse', 'HEAD').directory(file(townsteadApiSources))
+                .redirectErrorStream(true).start()
+        def commit = head.inputStream.text.trim()
+        if (head.waitFor() != 0 || commit != townstead_source_commit) {
+            throw new GradleException("-PtownsteadApiSources=${townsteadApiSources} is at '${commit}', not the pinned " +
+                    "townstead_source_commit ${townstead_source_commit}.")
+        }
+    }
+}
+
+/*
+ * The Forge branch's extractTownsteadApi, for when a NeoForge Townstead is published: regenerates
+ * libs/api/townstead-api-<version>-v1.jar from the published jar's api/v1 package, byte for byte, after
+ * checking its SHA-1 against townstead_artifact_sha1. Until then it refuses, and buildTownsteadApi builds the
+ * jar from source instead.
+ */
+tasks.register('extractTownsteadApi', Jar) {
+    group = 'build setup'
+    description = 'Extracts the api.v1 package from a published NeoForge Townstead jar (-PtownsteadPublishedJar).'
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    destinationDirectory = file('libs/api')
+    archiveFileName = "townstead-api-${townstead_version}-v1.jar"
+    from({ townsteadPublishedJar != null && townsteadPublishedJar.isFile() ? zipTree(townsteadPublishedJar) : [] }) {
+        include 'com/aetherianartificer/townstead/api/v1/**'
+    }
+    manifest {
+        attributes([
+                'Townstead-Api-Version'  : townstead_version,
+                'Townstead-Api-Source'   : "published NeoForge jar (sha1 ${townstead_artifact_sha1})",
+                'Townstead-Source-Commit': townstead_source_commit
+        ])
+    }
+    doFirst {
+        if (townsteadPublishedJar == null || !townsteadPublishedJar.isFile()) {
+            throw new GradleException("No published NeoForge Townstead jar: pass -PtownsteadPublishedJar=<jar>. None " +
+                    "was published as of 2026-11-01; until one is, build the API jar from source with buildTownsteadApi.")
+        }
+        def sha1 = java.security.MessageDigest.getInstance('SHA-1').digest(townsteadPublishedJar.bytes)
+                .collect { String.format('%02x', it) }.join('')
+        if (sha1 != townstead_artifact_sha1) {
+            throw new GradleException("${townsteadPublishedJar.name} has SHA-1 ${sha1}, but townstead_artifact_sha1 is " +
+                    "'${townstead_artifact_sha1}'. Pin the published artifact's SHA-1 first; classes are never vendored " +
+                    "from an unverified jar.")
+        }
+    }
+    doLast {
+        def out = archiveFile.get().asFile
+        def sha256 = java.security.MessageDigest.getInstance('SHA-256').digest(out.bytes)
+                .collect { String.format('%02x', it) }.join('')
+        logger.lifecycle("extractTownsteadApi: wrote ${out.name}; set townstead_api_jar_sha256=${sha256}")
+    }
+}
+
+tasks.register('buildTownsteadApi', Jar) {
+    group = 'build setup'
+    description = 'Packages the compiled Townstead api/v1 package into libs/api/.'
+    dependsOn 'compileTownsteadApi'
+    onlyIf { townsteadApiSources != null }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    destinationDirectory = file('libs/api')
+    archiveFileName = "townstead-api-${townstead_version}-v1.jar"
+    from(layout.buildDirectory.dir('townstead-api/classes'))
+    manifest {
+        attributes([
+                'Townstead-Api-Version'  : townstead_version,
+                'Townstead-Api-Source'   : "source build of api/v1 at ${townstead_source_commit} (no published NeoForge 0.8.0 artifact)",
+                'Townstead-Source-Commit': townstead_source_commit
+        ])
+    }
+    doLast {
+        def out = archiveFile.get().asFile
+        def sha256 = java.security.MessageDigest.getInstance('SHA-256').digest(out.bytes)
+                .collect { String.format('%02x', it) }.join('')
+        logger.lifecycle("buildTownsteadApi: wrote ${out.name}; set townstead_api_jar_sha256=${sha256}")
+    }
 }
 
 /**
@@ -167,6 +372,7 @@ tasks.named('processResources', ProcessResources).configure {
             loader_version_range   : loader_version_range,
             mca_version            : mca_version,
             mca_version_range      : mca_version_range,
+            townstead_version_range: townstead_version_range,
             mod_id                 : mod_id,
             mod_name               : mod_name,
             mod_license            : mod_license,
@@ -231,7 +437,10 @@ tasks.register('checkJarContents') {
         def forbidden = ['net/conczin/mca/', 'forge/net/mca/', 'net/minecraftforge/',
                          'dev/otectus/mcaquests/', 'dev/otectus/mcaconversations/',
                          'dev/otectus/mcacrime/', 'dev/architectury/', 'me/shedaniel/',
-                         'org/spongepowered/']
+                         'org/spongepowered/',
+                         // Townstead's api.v1 is compile-only: never shaded, and named only by the
+                         // typed adapter in compat/townstead/v1, which is loaded by name.
+                         'com/aetherianartificer/']
 
         new java.util.zip.ZipFile(jarFile.get().asFile).withCloseable { zip ->
             zip.entries().each { entry ->
@@ -256,34 +465,26 @@ tasks.register('checkJarContents') {
             }
         }
 
-        // --- required metadata ---
-        // The nine GUI sprites and the seven nine-slice records the atlas reads their
-        // scaling from. A sprite that ships without its .mcmeta does not fail to load: it
-        // silently stretches, which looks like a layout bug and is a packaging one.
-        def slicedSprites = ['panel', 'well', 'progress_track', 'progress_fill',
-                             'scroll_groove', 'scroll_thumb', 'separator']
-        def guiSprites = slicedSprites + ['arrow_left', 'arrow_right']
+        // --- required metadata & Stoneborn GUI atlas ---
+        // 0.7.0 replaces the pre-0.7.0 vanilla container sprites with the 256x256 Stoneborn atlas
+        // (matching Forge 0.7.0 and MCA: Conversations).
         def required = ['META-INF/neoforge.mods.toml', 'assets/mcareputation/lang/en_us.json',
+                        'assets/mcareputation/textures/gui/cinematic/reputation.png',
+                        'assets/mcareputation/textures/gui/reputation.png',
                         'data/mcareputation/mcareputation/reputation_tiers/default.json',
                         'data/mcareputation/mcareputation/incidents/villager_assaulted.json',
                         'data/mcaquests/mcaquests/titles/honored_of_village.json']
-        def spriteDir = 'assets/mcareputation/textures/gui/sprites/reputation/'
-        // .toString() is load-bearing: a GString is never equal to the String jar entry, so
-        // an interpolated name would report every sprite missing however well it packaged.
-        guiSprites.each { required << "${spriteDir}${it}.png".toString() }
-        slicedSprites.each { required << "${spriteDir}${it}.png.mcmeta".toString() }
         required.each {
             if (!entries.contains(it)) {
                 problems << "missing ${it}"
             }
         }
         // NeoForge synthesises pack metadata for mods; a shipped 1.20.1 pack.mcmeta would be stale.
-        // The 1.20.1 sprite sheet goes with them: nothing blits UVs into it any more, and shipping
-        // it would leave two sources of truth for the same frame.
+        // The pre-0.7.0 container sprites are superseded by the 256x256 Stoneborn atlas.
         ['META-INF/mods.toml', 'pack.mcmeta',
-         'assets/mcareputation/textures/gui/reputation.png'].each {
+         'assets/mcareputation/textures/gui/sprites/reputation/panel.png'].each {
             if (entries.contains(it)) {
-                problems << "${it} must not be packaged (Forge-era file)"
+                problems << "${it} must not be packaged (obsolete file)"
             }
         }
         if (entries.any { it.endsWith('.mixins.json') }) {
@@ -303,6 +504,8 @@ tasks.register('checkJarContents') {
         bytecodeHits.each { prefix, hits ->
             def offenders = prefix == 'net/conczin/mca/'
                     ? hits.findAll { !mcaAllowed.contains(it) }
+                    : prefix == 'com/aetherianartificer/'
+                    ? hits.findAll { !it.startsWith('dev/otectus/mcareputation/compat/townstead/v1/') }
                     : hits
             if (!offenders.isEmpty()) {
                 problems << "bytecode reference to ${prefix} in ${offenders.take(5)}"

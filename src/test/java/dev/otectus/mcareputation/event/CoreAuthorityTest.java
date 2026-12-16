@@ -308,4 +308,46 @@ class CoreAuthorityTest {
             assertTrue(status.unavailableReason().isEmpty());
         }
     }
+
+    @Test
+    void declaredKindsIsCheckedBeforeOwnsAndCanDeliverOnHotPath() {
+        List<CoreIncidentKind> ownsCalls = new java.util.ArrayList<>();
+        List<CoreIncidentKind> canDeliverCalls = new java.util.ArrayList<>();
+        CoreIncidentAuthorities.register(new CoreIncidentAuthority() {
+            @Override
+            public ResourceLocation authorityId() {
+                return McaReputation.id("narrow_crime");
+            }
+
+            @Override
+            public Optional<Set<CoreIncidentKind>> declaredKinds() {
+                return Optional.of(EnumSet.of(
+                        CoreIncidentKind.MCA_VILLAGER_ASSAULT,
+                        CoreIncidentKind.MCA_VILLAGER_KILL));
+            }
+
+            @Override
+            public boolean owns(CoreIncidentKind kind) {
+                ownsCalls.add(kind);
+                return kind == CoreIncidentKind.MCA_VILLAGER_ASSAULT
+                        || kind == CoreIncidentKind.MCA_VILLAGER_KILL;
+            }
+
+            @Override
+            public boolean canDeliver(CoreIncidentKind kind) {
+                canDeliverCalls.add(kind);
+                return true;
+            }
+        });
+
+        assertFalse(CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_RESCUE, DEFAULT_POLICY));
+        assertFalse(CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_RESCUE));
+        assertTrue(ownsCalls.isEmpty(), "unrelated kinds must short-circuit on declaredKinds() before owns()");
+        assertTrue(canDeliverCalls.isEmpty(),
+                "unrelated kinds must short-circuit on declaredKinds() before canDeliver()");
+
+        assertTrue(CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_ASSAULT, DEFAULT_POLICY));
+        assertEquals(List.of(CoreIncidentKind.MCA_VILLAGER_ASSAULT), ownsCalls);
+        assertEquals(List.of(CoreIncidentKind.MCA_VILLAGER_ASSAULT), canDeliverCalls);
+    }
 }

@@ -33,10 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>The gate persists whatever it ages. The API's score reads skipped it, so MCA: Quests' Journal
  * and tier gates read a number the standing screen had already aged past; its condition and profile
- * reads went through it bare, so the decay step they happened to see first reached no mirror and no
- * scoreboard, and the next pass — finding nothing left to age — never reported it either. Every
- * assertion here is about that one step being told to everyone once. (This branch has no standing
- * outbox; the Forge copy of this test also asserts the outbox entry.)
+ * reads went through it bare, so the decay step they happened to see first reached no mirror, no
+ * standing outbox and no scoreboard, and the next pass — finding nothing left to age — never
+ * reported it either. Every assertion here is about that one step being told to everyone once.
  */
 class ReadPublicationTest {
 
@@ -93,6 +92,10 @@ class ReadPublicationTest {
         McaReputationConfig.TestOverrides.reset();
     }
 
+    private long outboxTail() {
+        return ctx.data.standingOutbox().tail();
+    }
+
     @Test
     void theScoreReadReportsTheDecayedValueNotTheStoredOne() {
         assertEquals(OptionalInt.of(0), ReputationService.currentScoreWith(ctx, TestFixtures.PLAYER_A, HOME),
@@ -101,6 +104,8 @@ class ReadPublicationTest {
 
     @Test
     void theScoreReadPublishesTheDecayItObservesOnce() {
+        long tailBefore = outboxTail();
+
         ReputationService.currentScoreWith(ctx, TestFixtures.PLAYER_A, HOME);
         ReputationService.currentScoreWith(ctx, TestFixtures.PLAYER_A, HOME);
 
@@ -111,11 +116,14 @@ class ReadPublicationTest {
         assertEquals(0, mirrored.get(0).newScore());
         assertEquals(1, ctx.posted(ReputationChangedEvent.class).size(),
                 "one ReputationChangedEvent, so the scoreboard and tab list follow");
+        assertEquals(tailBefore + 1, outboxTail(), "and one standing-outbox entry for the consumers");
     }
 
     /** The condition path: Quests' gates, Conversations' conditions and the loot condition. */
     @Test
     void evaluatingAConditionPublishesTheDecayItObserves() {
+        long tailBefore = outboxTail();
+
         StandingAvailability.EffectiveStanding standing =
                 ReputationService.effectiveStandingWith(ctx, TestFixtures.PLAYER_A, HOME);
 
@@ -123,7 +131,7 @@ class ReadPublicationTest {
         assertEquals(0, standing.score());
         assertEquals("stranger", standing.tierId());
         assertEquals(1, mirrored.size(), "the step the condition observed reached the mirror");
-        assertEquals(1, ctx.posted(ReputationChangedEvent.class).size(), "and the event bus");
+        assertEquals(tailBefore + 1, outboxTail(), "and the outbox");
     }
 
     /** Exactly once across paths: the periodic sweep after a read has nothing left to report. */

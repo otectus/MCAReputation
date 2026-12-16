@@ -15,6 +15,7 @@ import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.serialization.JsonOps;
 import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.McaReputationConfig;
+import dev.otectus.mcareputation.api.CoreIncidentExemptions;
 import dev.otectus.mcareputation.api.ImportResult;
 import dev.otectus.mcareputation.api.McaReputationApi;
 import dev.otectus.mcareputation.api.profile.FacetValue;
@@ -27,13 +28,20 @@ import dev.otectus.mcareputation.api.ReputationResult;
 import dev.otectus.mcareputation.api.ReputationSnapshot;
 import dev.otectus.mcareputation.api.ResolutionResult;
 import dev.otectus.mcareputation.api.CoreIncidentKind;
-import dev.otectus.mcareputation.api.McaReputationApi;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.credit.CreditDecision;
 import dev.otectus.mcareputation.credit.CreditPolicy;
 import dev.otectus.mcareputation.community.CommunityResolver;
 import dev.otectus.mcareputation.compat.McaReflect;
+import dev.otectus.mcareputation.compat.townstead.TownsteadBinding;
+import dev.otectus.mcareputation.compat.townstead.TownsteadBridge;
+import dev.otectus.mcareputation.compat.townstead.TownsteadCapabilities;
+import dev.otectus.mcareputation.compat.townstead.TownsteadCapability;
+import dev.otectus.mcareputation.compat.townstead.TownsteadIntake;
+import dev.otectus.mcareputation.compat.townstead.TownsteadObservations;
+import dev.otectus.mcareputation.compat.townstead.TownsteadVillage;
 import dev.otectus.mcareputation.data.ReputationContentValidator;
+import dev.otectus.mcareputation.data.ReputationReloadListener;
 import dev.otectus.mcareputation.event.CoreIncidentAuthorities;
 import dev.otectus.mcareputation.event.LegacyImportProviders;
 import dev.otectus.mcareputation.incident.BuiltinIncidents;
@@ -59,6 +67,7 @@ import dev.otectus.mcareputation.state.CreditWindowTrackers;
 import dev.otectus.mcareputation.state.PlayerReputationRecord;
 import dev.otectus.mcareputation.state.OperationReceipt;
 import dev.otectus.mcareputation.state.ReputationSavedData;
+import dev.otectus.mcareputation.state.StandingOutbox;
 import dev.otectus.mcareputation.state.SaveQuarantine;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -85,7 +94,9 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -181,6 +192,7 @@ public final class ReputationCommand {
                 .then(buildValidate())
                 .then(buildReload())
                 .then(buildMigrate())
+                .then(buildStanding())
                 .then(buildDebug());
         // Register exactly once and redirect the alias to the *registered* node. Registering the same
         // builder twice merges a second copy of the tree into the dispatcher and returns an orphan
@@ -231,7 +243,8 @@ public final class ReputationCommand {
         var snapshot = ReputationService.snapshot(server, target.getUUID(), community, gameTime);
         if (snapshot.isEmpty()) {
             ctx.getSource().sendSuccess(() -> Component.translatable("mcareputation.command.get.none",
-                    target.getDisplayName(), Component.literal(community.asString())), false);
+                    target.getDisplayName(),
+                    communityLabel(server, target.getUUID(), community, gameTime)), false);
             return 0;
         }
         var value = snapshot.get();
@@ -317,11 +330,14 @@ public final class ReputationCommand {
                 ReputationService.recentIncidents(server, target.getUUID(), community, limit, gameTime);
         if (incidents.isEmpty()) {
             ctx.getSource().sendSuccess(() -> Component.translatable("mcareputation.command.history.empty",
-                    target.getDisplayName(), Component.literal(community.asString())), false);
+                    target.getDisplayName(),
+                    communityLabel(server, target.getUUID(), community, gameTime)), false);
             return 0;
         }
         ctx.getSource().sendSuccess(() -> Component.translatable("mcareputation.command.history.header",
-                target.getDisplayName(), Component.literal(community.asString()), incidents.size()), false);
+                target.getDisplayName(),
+                communityLabel(server, target.getUUID(), community, gameTime),
+                incidents.size()), false);
         for (ReputationIncidentView view : incidents) {
             ctx.getSource().sendSuccess(() -> Component.literal(" • ")
                     .append(view.display())
@@ -389,6 +405,16 @@ public final class ReputationCommand {
                 : ReputationService.addScore(server, target.getUUID(), community, amount,
                         BuiltinIncidents.SOURCE_COMMAND, gameTime);
 
+        if (!result.applied()) {
+            if (!ReputationSavedData.get(server).writable()) {
+                ctx.getSource().sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+            } else {
+                ctx.getSource().sendFailure(Component.translatable("mcareputation.command.incident.refused",
+                        Component.literal(result.reason().name().toLowerCase(java.util.Locale.ROOT))));
+            }
+            return 0;
+        }
+
         // §24: every mutating command produces an audit line with executor, target, community,
         // old/new score, and reason. This is the record an administrator needs when a player asks
         // why their standing changed without them doing anything.
@@ -399,7 +425,8 @@ public final class ReputationCommand {
                 reason.isBlank() ? "" : " (reason: " + reason + ")");
 
         ctx.getSource().sendSuccess(() -> Component.translatable("mcareputation.command.adjust",
-                target.getDisplayName(), Component.literal(community.asString()),
+                target.getDisplayName(),
+                communityLabel(server, target.getUUID(), community, gameTime),
                 result.oldScore(), result.newScore()), true);
         return result.newScore();
     }
@@ -525,6 +552,11 @@ public final class ReputationCommand {
         UUID incidentId = UuidArgument.getUuid(ctx, "incident");
         boolean pinned = BoolArgumentType.getBool(ctx, "pinned");
         MinecraftServer server = ctx.getSource().getServer();
+        ReputationSavedData data = ReputationSavedData.get(server);
+        if (!data.writable()) {
+            ctx.getSource().sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+            return 0;
+        }
 
         Optional<CommunityKey> owner = findIncidentCommunity(server, target.getUUID(), incidentId);
         if (owner.isEmpty()) {
@@ -536,7 +568,7 @@ public final class ReputationCommand {
             throw NO_INCIDENT.create();
         }
         incident.get().setPinned(pinned);
-        ReputationSavedData.get(server).setDirty();
+        data.setDirty();
 
         McaReputation.LOGGER.info("[MCA: Reputation] AUDIT {} set pinned={} on incident {} of {}",
                 ctx.getSource().getTextName(), pinned, incidentId, target.getGameProfile().getName());
@@ -601,6 +633,10 @@ public final class ReputationCommand {
         ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
         ResourceLocation titleId = ResourceLocationArgument.getId(ctx, "title");
         MinecraftServer server = ctx.getSource().getServer();
+        if (!ReputationSavedData.get(server).writable()) {
+            ctx.getSource().sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+            return 0;
+        }
 
         boolean changed = grant
                 ? TitleService.grantGlobal(server, target.getUUID(), target, titleId)
@@ -623,6 +659,10 @@ public final class ReputationCommand {
         ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
         ResourceLocation titleId = ResourceLocationArgument.getId(ctx, "title");
         MinecraftServer server = ctx.getSource().getServer();
+        if (!ReputationSavedData.get(server).writable()) {
+            ctx.getSource().sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+            return 0;
+        }
 
         boolean changed = grant
                 ? TitleService.grant(server, target.getUUID(), target, community, titleId)
@@ -654,11 +694,14 @@ public final class ReputationCommand {
         record.get().globalTitles().forEach(titleId -> ctx.getSource().sendSuccess(() ->
                 Component.literal(" • ").append(Titles.getOrUnknown(titleId).name())
                         .append(Component.literal(" (global)").withStyle(ChatFormatting.DARK_GRAY)), false));
+        long gameTime = server.overworld().getGameTime();
         for (CommunityReputationRecord community : record.get().communities()) {
             for (ResourceLocation titleId : community.titles()) {
                 ctx.getSource().sendSuccess(() -> Component.literal(" • ")
                         .append(Titles.getOrUnknown(titleId).name())
-                        .append(Component.literal(" (" + community.key().asString() + ")")
+                        .append(Component.literal(" (")
+                                .append(communityLabel(server, target.getUUID(), community.key(), gameTime))
+                                .append(Component.literal(")"))
                                 .withStyle(ChatFormatting.DARK_GRAY)), false);
             }
             count += community.titles().size();
@@ -808,7 +851,7 @@ public final class ReputationCommand {
         }
         if (ranked.isEmpty()) {
             ctx.getSource().sendSuccess(() -> Component.translatable("mcareputation.command.top.empty",
-                    Component.literal(community.asString())), false);
+                    communityLabel(server, null, community, gameTime)), false);
             return 0;
         }
         ranked.sort(Comparator.comparingInt(Standing::score).reversed()
@@ -816,7 +859,7 @@ public final class ReputationCommand {
 
         List<Standing> shown = ranked.subList(0, Math.min(limit, ranked.size()));
         ctx.getSource().sendSuccess(() -> Component.translatable("mcareputation.command.top.header",
-                Component.literal(community.asString()), shown.size(), ranked.size()), false);
+                communityLabel(server, null, community, gameTime), shown.size(), ranked.size()), false);
         for (int i = 0; i < shown.size(); i++) {
             Standing standing = shown.get(i);
             int rank = i + 1;
@@ -858,19 +901,26 @@ public final class ReputationCommand {
         MinecraftServer server = ctx.getSource().getServer();
         CommunityKey community = resolveCommunity(ctx, CommunityArgument.getCommunity(ctx, "community"));
         ReputationSavedData data = ReputationSavedData.get(server);
+        long gameTime = server.overworld().getGameTime();
         if (decayOn == null) {
             boolean immune = data.isDecayImmune(community);
             ctx.getSource().sendSuccess(() -> Component.translatable(
                     "mcareputation.command.community.decay.status",
-                    Component.literal(community.asString()),
+                    communityLabel(server, null, community, gameTime),
                     Component.literal(immune ? "off" : "on")), false);
             return immune ? 0 : 1;
         }
+        if (!data.writable()) {
+            ctx.getSource().sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+            return 0;
+        }
         data.setDecayImmune(community, !decayOn);
+        McaReputation.LOGGER.info("[MCA: Reputation] AUDIT {} set decay={} in {}",
+                ctx.getSource().getTextName(), decayOn ? "on" : "off", community.asString());
         ctx.getSource().sendSuccess(() -> Component.translatable(decayOn
                         ? "mcareputation.command.community.decay.on"
                         : "mcareputation.command.community.decay.off",
-                Component.literal(community.asString())), true);
+                communityLabel(server, null, community, gameTime)), true);
         return decayOn ? 1 : 0;
     }
 
@@ -878,9 +928,18 @@ public final class ReputationCommand {
         return Commands.literal("validate")
                 .requires(source -> source.hasPermission(2))
                 .executes(ctx -> {
-                    List<ReputationContentValidator.Problem> problems = ReputationContentValidator
-                            .validate(IncidentRegistry.all(), ReputationTiers.allWithFallback(),
-                                    Titles.all());
+                    ProfileRegistryBundle profiles = ProfileRegistryBundle.current();
+                    LinkedHashSet<ReputationContentValidator.Problem> combined = new LinkedHashSet<>(
+                            ReputationContentValidator.validate(IncidentRegistry.all(),
+                                    ReputationTiers.allWithFallback(), Titles.all()));
+                    combined.addAll(ReputationContentValidator.validateProfileContent(
+                                    IncidentRegistry.all(),
+                                    new ReputationContentValidator.ProfileContent(profiles.facets(),
+                                            profiles.recognitionLadders(), profiles.profiles(),
+                                            profiles.creditPolicies()))
+                            .problems());
+                    combined.addAll(ReputationReloadListener.lastSanitisedProfileProblems());
+                    List<ReputationContentValidator.Problem> problems = new ArrayList<>(combined);
                     if (problems.isEmpty()) {
                         ctx.getSource().sendSuccess(() -> Component.translatable(
                                 "mcareputation.command.validate.ok", IncidentRegistry.size(),
@@ -977,6 +1036,70 @@ public final class ReputationCommand {
         return applied;
     }
 
+    private static final SuggestionProvider<CommandSourceStack> STANDING_CONSUMER_SUGGESTIONS =
+            (context, builder) -> SharedSuggestionProvider.suggestResource(
+                    ReputationSavedData.get(context.getSource().getServer()).standingOutbox().consumerViews()
+                            .stream().map(StandingOutbox.ConsumerView::id), builder);
+
+    /**
+     * {@code /mcareputation standing consumers [forget <id>]} (0.6.1): the standing journal's size and
+     * retention bound, every consumer cursor, and the remedy for a consumer whose mod is gone for good.
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> buildStanding() {
+        return Commands.literal("standing")
+                .requires(source -> source.hasPermission(2))
+                .then(Commands.literal("consumers")
+                        .executes(ReputationCommand::standingConsumers)
+                        .then(Commands.literal("forget")
+                                .requires(source -> source.hasPermission(3))
+                                .then(Commands.argument("consumer", ResourceLocationArgument.id())
+                                        .suggests(STANDING_CONSUMER_SUGGESTIONS)
+                                        .executes(ctx -> forgetStandingConsumer(ctx,
+                                                ResourceLocationArgument.getId(ctx, "consumer"))))));
+    }
+
+    private static int standingConsumers(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        StandingOutbox outbox = ReputationSavedData.get(source.getServer()).standingOutbox();
+        int bound = McaReputationConfig.standingJournalMaxEntries();
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.standing.journal",
+                outbox.retainedEntries(), outbox.tail(), outbox.trimmedThrough(), bound), false);
+        List<StandingOutbox.ConsumerView> views = outbox.consumerViews();
+        if (views.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("mcareputation.command.standing.none"), false);
+            return 0;
+        }
+        for (StandingOutbox.ConsumerView view : views) {
+            Component state = Component.translatable(view.live()
+                    ? "mcareputation.command.standing.live"
+                    : "mcareputation.command.standing.dormant");
+            source.sendSuccess(() -> Component.translatable("mcareputation.command.standing.consumer",
+                    view.id().toString(), view.acknowledgedThrough(), view.behind(), state), false);
+        }
+        return views.size();
+    }
+
+    /** Drops one consumer's cursor for good; see {@code StandingOutbox.forget}. */
+    private static int forgetStandingConsumer(CommandContext<CommandSourceStack> ctx, ResourceLocation id) {
+        CommandSourceStack source = ctx.getSource();
+        ReputationSavedData data = ReputationSavedData.get(source.getServer());
+        if (!data.writable()) {
+            source.sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+            return 0;
+        }
+        boolean live = data.standingOutbox().consumerViews().stream()
+                .anyMatch(view -> view.id().equals(id) && view.live());
+        if (!data.standingOutbox().forget(id)) {
+            source.sendFailure(Component.translatable("mcareputation.command.standing.unknown", id.toString()));
+            return 0;
+        }
+        data.setDirty();
+        source.sendSuccess(() -> Component.translatable(live
+                ? "mcareputation.command.standing.forgotten_live"
+                : "mcareputation.command.standing.forgotten", id.toString()), true);
+        return 1;
+    }
+
     private static LiteralArgumentBuilder<CommandSourceStack> buildDebug() {
         return Commands.literal("debug")
                 .requires(source -> source.hasPermission(2))
@@ -985,6 +1108,7 @@ public final class ReputationCommand {
                 .then(Commands.literal("integrations").executes(ReputationCommand::debugIntegrations))
                 .then(Commands.literal("authorities").executes(ReputationCommand::debugAuthorities))
                 .then(Commands.literal("quarantine").executes(ReputationCommand::debugQuarantine))
+                .then(Commands.literal("townstead").executes(ReputationCommand::debugTownstead))
                 .then(Commands.literal("receipts")
                         .then(Commands.argument("player", EntityArgument.player())
                                 .executes(ctx -> debugReceipts(ctx,
@@ -1060,7 +1184,10 @@ public final class ReputationCommand {
         source.sendSuccess(() -> Component.literal("integrations: quests="
                 + McaReputationConfig.questsIntegrationEnabled()
                 + " conversations=" + McaReputationConfig.conversationsIntegrationEnabled()
-                + " crime=" + McaReputationConfig.crimeIntegrationEnabled()), false);
+                + " crime=" + McaReputationConfig.crimeIntegrationEnabled()
+                + " corpses=" + McaReputationConfig.corpsesIntegrationEnabled()
+                + " kingdoms=" + McaReputationConfig.kingdomsIntegrationEnabled()
+                + " townstead=" + McaReputationConfig.townsteadIntegrationEnabled()), false);
         List<String> authorities = CoreIncidentAuthorities.registeredNames();
         source.sendSuccess(() -> Component.literal("core-incident authorities registered: "
                 + authorities.size()), false);
@@ -1484,6 +1611,10 @@ public final class ReputationCommand {
         int quarantined = SaveQuarantine.profilePayloadCount();
         int enriched = 0;
         if (budget > 0) {
+            if (!data.writable()) {
+                source.sendFailure(Component.translatable("mcareputation.command.standing.read_only"));
+                return 0;
+            }
             enriched = data.advanceProfileMigration(budget);
             int applied = enriched;
             source.sendSuccess(() -> Component.translatable(
@@ -1634,6 +1765,11 @@ public final class ReputationCommand {
                 : "registered core incident authorities: " + String.join(", ", registered)), false);
         source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.authority.header",
                 McaReputationConfig.coreAuthorityUndeclaredKinds().name()), false);
+        List<String> exemptions = CoreIncidentExemptions.registeredIds().stream()
+                .map(ResourceLocation::toString)
+                .toList();
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.authority.exemptions",
+                exemptions.isEmpty() ? "none" : String.join(", ", exemptions)), false);
 
         int claimed = 0;
         for (CoreIncidentAuthorities.AuthorityStatus status : CoreIncidentAuthorities.inspect()) {
@@ -1664,6 +1800,149 @@ public final class ReputationCommand {
                     .withStyle(ChatFormatting.DARK_GRAY), false));
         }
         return claimed;
+    }
+
+    /**
+     * How many known communities {@code debug townstead} looks up in Townstead. Each is one exact-id read,
+     * so the mapping summary stays a bounded sample however large the save is.
+     */
+    private static final int TOWNSTEAD_MAPPING_SAMPLE = 16;
+
+    /**
+     * Everything this mod knows about Townstead, in the order an operator debugs it: what is installed
+     * and bound, who owns which behaviour, which switches are in effect, what Townstead actually sent and
+     * how each write was answered, and what Townstead's own event feed reported meanwhile.
+     *
+     * <p>Built to answer "why did that building earn nothing" without a source checkout. The usual answers
+     * are all here: the integration switch is off (suppressed), nobody reported the change (an upward
+     * change counted under events with no matching deed), the store refused it (capacity, read-only), or a
+     * contained failure that Townstead 0.8.0 does not retry. "Integration active" is never reported merely
+     * because a class is present: each capability carries its own reason.
+     */
+    private static int debugTownstead(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        MinecraftServer server = source.getServer();
+        TownsteadBinding binding = TownsteadBridge.binding();
+        TownsteadCapabilities capabilities = binding.capabilities();
+
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.header",
+                loaderDescription(), modVersion(McaReputation.MOD_ID),
+                McaReputationApi.getApiVersion()), false);
+        if (!capabilities.installed()) {
+            source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.absent")
+                    .withStyle(ChatFormatting.DARK_GRAY), false);
+            return 0;
+        }
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.state",
+                capabilities.modVersion().orElse("-"), capabilities.state().name(),
+                capabilities.apiVersion().isPresent() ? String.valueOf(capabilities.apiVersion().getAsInt()) : "-",
+                capabilities.apiRevision().isPresent() ? String.valueOf(capabilities.apiRevision().getAsInt()) : "-")
+                .withStyle(capabilities.bound() ? ChatFormatting.WHITE : ChatFormatting.YELLOW), false);
+        capabilities.reason().ifPresent(reason -> source.sendSuccess(() -> Component.translatable(
+                "mcareputation.command.debug.townstead.reason", reason).withStyle(ChatFormatting.YELLOW), false));
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.owners")
+                .withStyle(ChatFormatting.DARK_GRAY), false);
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.switches",
+                String.valueOf(McaReputationConfig.enabled()),
+                String.valueOf(McaReputationConfig.townsteadIntegrationEnabled()),
+                String.valueOf(McaReputationConfig.profilesEnabled())), false);
+
+        for (TownsteadCapability capability : TownsteadCapability.values()) {
+            TownsteadCapabilities.Availability availability = capabilities.availability(capability);
+            source.sendSuccess(() -> Component.translatable(availability.usable()
+                            ? "mcareputation.command.debug.townstead.capability.usable"
+                            : "mcareputation.command.debug.townstead.capability.unavailable",
+                    capability.label(), availability.detail())
+                    .withStyle(availability.usable() ? ChatFormatting.DARK_GRAY : ChatFormatting.YELLOW), false);
+        }
+        java.util.Map<String, Boolean> systems = binding.systems();
+        String systemList = systems.isEmpty() ? "-" : String.join(", ", systems.entrySet().stream()
+                .map(entry -> entry.getKey() + (entry.getValue() ? " on" : " OFF")).toList());
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.systems",
+                systemList).withStyle(ChatFormatting.DARK_GRAY), false);
+
+        TownsteadIntake.Snapshot intake = TownsteadIntake.snapshot();
+        java.util.Map<TownsteadIntake.Outcome, Long> deeds = intake.deeds();
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.intake",
+                intake.deedTotal(), count(deeds, TownsteadIntake.Outcome.APPLIED),
+                count(deeds, TownsteadIntake.Outcome.ACCEPTED_NO_PUBLIC),
+                count(deeds, TownsteadIntake.Outcome.DUPLICATE), count(deeds, TownsteadIntake.Outcome.SUPPRESSED),
+                count(deeds, TownsteadIntake.Outcome.DISABLED), count(deeds, TownsteadIntake.Outcome.CAPACITY),
+                count(deeds, TownsteadIntake.Outcome.INVALID), count(deeds, TownsteadIntake.Outcome.FAILED),
+                intake.resolutionTotal()), false);
+        if (intake.lastAccepted().isPresent()) {
+            TownsteadIntake.Sample last = intake.lastAccepted().get();
+            source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.last_accepted",
+                    last.type().map(ResourceLocation::toString).orElse(last.kind()),
+                    last.community().map(CommunityKey::asString).orElse("-"), last.appliedDelta(),
+                    last.gameTime()).withStyle(ChatFormatting.DARK_GRAY), false);
+        } else {
+            source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.none_accepted")
+                    .withStyle(ChatFormatting.DARK_GRAY), false);
+        }
+        intake.lastRefused().ifPresent(last -> source.sendSuccess(() -> Component.translatable(
+                "mcareputation.command.debug.townstead.last_refused",
+                last.type().map(ResourceLocation::toString).orElse(last.kind()),
+                last.community().map(CommunityKey::asString).orElse("-"), last.outcome().name(), last.reason(),
+                last.gameTime()).withStyle(ChatFormatting.YELLOW), false));
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.queue",
+                McaReputationConfig.receiptRetentionTicks()).withStyle(ChatFormatting.DARK_GRAY), false);
+
+        TownsteadObservations observed = binding.observations();
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.events",
+                observed.buildingsEstablished(), observed.buildingsUpgraded(), observed.buildingTierUps(),
+                observed.buildingsRemoved(), observed.spiritChanges(), observed.spiritTierUps(),
+                observed.settingsChanges(), binding.activeSubscriptions()), false);
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.credit",
+                observed.creditableChanges(), count(deeds, TownsteadIntake.Outcome.APPLIED)
+                        + count(deeds, TownsteadIntake.Outcome.ACCEPTED_NO_PUBLIC))
+                .withStyle(ChatFormatting.DARK_GRAY), false);
+        observed.lastEvent().ifPresent(event -> source.sendSuccess(() -> Component.translatable(
+                "mcareputation.command.debug.townstead.last_event", event, observed.lastEventGameTime())
+                .withStyle(ChatFormatting.DARK_GRAY), false));
+
+        Optional<CommunityKey> here = source.getEntity() != null
+                ? CommunityResolver.resolveAround(source.getEntity())
+                : Optional.empty();
+        if (here.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.here_none")
+                    .withStyle(ChatFormatting.DARK_GRAY), false);
+        } else {
+            Optional<TownsteadVillage> village = binding.village(server, here.get());
+            source.sendSuccess(() -> village.isPresent()
+                    ? Component.translatable("mcareputation.command.debug.townstead.here",
+                            here.get().asString(), village.get().name(), village.get().buildingCount(),
+                            village.get().residentCount(), village.get().spirit().orElse("-"))
+                    : Component.translatable("mcareputation.command.debug.townstead.here_unknown",
+                            here.get().asString()), false);
+        }
+        List<CommunityKey> known = ReputationSavedData.get(server).allKnownCommunities();
+        List<CommunityKey> sample = known.stream().limit(TOWNSTEAD_MAPPING_SAMPLE).toList();
+        long mapped = sample.stream().filter(key -> binding.village(server, key).isPresent()).count();
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.mapping",
+                mapped, sample.size(), known.size()).withStyle(ChatFormatting.DARK_GRAY), false);
+        source.sendSuccess(() -> Component.translatable("mcareputation.command.debug.townstead.policy")
+                .withStyle(ChatFormatting.DARK_GRAY), false);
+        return capabilities.bound() ? 1 : 0;
+    }
+
+    private static long count(java.util.Map<TownsteadIntake.Outcome, Long> counts, TownsteadIntake.Outcome outcome) {
+        return counts.getOrDefault(outcome, 0L);
+    }
+
+    /** "NeoForge 21.1.249 on Minecraft 1.21.1", from the running loader. */
+    private static String loaderDescription() {
+        return "NeoForge " + modVersion("neoforge") + " on Minecraft " + modVersion("minecraft");
+    }
+
+    private static String modVersion(String modId) {
+        try {
+            return ModList.get().getModContainerById(modId)
+                    .map(container -> container.getModInfo().getVersion().toString())
+                    .orElse("?");
+        } catch (Throwable t) {
+            return "?";
+        }
     }
 
     private static int debugCommunity(CommandContext<CommandSourceStack> ctx) {
@@ -1731,5 +2010,12 @@ public final class ReputationCommand {
     /** Unused today, kept so the "no record" error has one canonical construction site. */
     static CommandSyntaxException noRecord() {
         return NO_RECORD.create();
+    }
+
+    /** Player-facing village name (§12.3): live MCA name first, cached name next, fallback last. */
+    private static Component communityLabel(MinecraftServer server, @Nullable UUID playerId,
+                                            CommunityKey community, long gameTime) {
+        return ReputationService.communityMetadata(server, playerId, community, gameTime)
+                .displayName(community);
     }
 }

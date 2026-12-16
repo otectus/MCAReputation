@@ -2,6 +2,7 @@ package dev.otectus.mcareputation;
 
 import dev.otectus.mcareputation.command.CommunityArgument;
 import dev.otectus.mcareputation.command.ReputationCommand;
+import dev.otectus.mcareputation.compat.townstead.TownsteadBridge;
 import dev.otectus.mcareputation.data.ReputationReloadListener;
 import dev.otectus.mcareputation.data.StandingCondition;
 import dev.otectus.mcareputation.data.TierReachedTrigger;
@@ -80,10 +81,11 @@ public final class McaReputationMod {
     public static final DeferredHolder<CriterionTrigger<?>, TierReachedTrigger> TIER_REACHED =
             TRIGGER_TYPES.register("tier_reached", () -> TierReachedTrigger.INSTANCE);
 
-    static {
-        COMMAND_ARGUMENT_TYPES.register("community", () -> ArgumentTypeInfos.registerByClass(
-                CommunityArgument.class, SingletonArgumentInfo.contextFree(CommunityArgument::community)));
-    }
+    /** {@code mcareputation:community}; registered so {@code CommunityArgument} syncs cleanly. */
+    public static final DeferredHolder<ArgumentTypeInfo<?, ?>, SingletonArgumentInfo<CommunityArgument>> COMMUNITY_ARGUMENT =
+            COMMAND_ARGUMENT_TYPES.register("community",
+                    () -> ArgumentTypeInfos.registerByClass(CommunityArgument.class,
+                            SingletonArgumentInfo.contextFree(CommunityArgument::community)));
 
     public McaReputationMod(IEventBus modBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.COMMON, McaReputationConfig.COMMON_SPEC,
@@ -133,6 +135,9 @@ public final class McaReputationMod {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         SaveQuarantine.writeOnce(event.getServer());
+        // The optional Townstead adapter reads nothing before a server exists; this is where it binds
+        // (once per JVM), takes this world's event subscriptions and reports what is usable.
+        TownsteadBridge.serverStarted(event.getServer());
     }
 
     /**
@@ -151,6 +156,8 @@ public final class McaReputationMod {
         StandingDisplay.clearAll();
         ReputationGameplayEvents.resetTickCounter();
         SaveQuarantine.clear();
+        // Per-world Townstead state only: subscriptions closed, observations and intake counts dropped.
+        TownsteadBridge.serverStopped();
         McaReputation.LOGGER.debug("[MCA: Reputation] server stopped; {} incident type(s), {} ladder(s), "
                         + "{} title(s) were live", IncidentRegistry.size(), ReputationTiers.ids().size(),
                 Titles.ids().size());

@@ -91,6 +91,7 @@ public final class ApiJarConsumer {
     static void legacySurface(MinecraftServer server, UUID player, CommunityKey community) {
         int version = McaReputationApi.getApiVersion();
         boolean enabled = McaReputationApi.isEnabled();
+        boolean integrationEnabled = McaReputationApi.isIntegrationEnabled(SOURCE);
         OptionalInt score = McaReputationApi.getScore(server, player, community);
         int orZero = McaReputationApi.getScoreOrZero(server, player, community);
         String tier = McaReputationApi.getTierId(server, player, community);

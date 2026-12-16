@@ -92,6 +92,14 @@ class GoldenSavedDataCompatibilityTest {
     private static final Path FIXTURE_V3 = TestPaths.testResources()
             .resolve("fixtures/mcareputation-format-3-1.20.1.nbt");
 
+    /**
+     * The fourth Forge fixture, written by the Forge 0.6.1 serializer at format 4 and copied here byte
+     * for byte: the same profiled ledger as format 3 plus the standing journal, so it is where the
+     * journal first has to cross loaders as the same bytes.
+     */
+    private static final Path FIXTURE_V4 = TestPaths.testResources()
+            .resolve("fixtures/mcareputation-format-4-1.20.1.nbt");
+
     private static final UUID V2_ASSAULT =
             UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID V2_KILLING = UUID.fromString("22222222-2222-2222-2222-222222222222");
@@ -118,6 +126,11 @@ class GoldenSavedDataCompatibilityTest {
         return readUncompressed(FIXTURE_V3, "format-3");
     }
 
+    /** The format-4 fixture, uncompressed like format 3. */
+    private static CompoundTag readFixtureV4() throws IOException {
+        return readUncompressed(FIXTURE_V4, "format-4");
+    }
+
     private static CompoundTag readUncompressed(Path fixture, String what) throws IOException {
         assertTrue(Files.isRegularFile(fixture),
                 () -> "the golden " + what + " fixture is missing from " + fixture.toAbsolutePath());
@@ -134,7 +147,7 @@ class GoldenSavedDataCompatibilityTest {
     void theFixtureStillDeclaresFormatVersionOne() throws IOException {
         assertEquals(1, readFixture().getInt("version"),
                 "the fixture is evidence of what 1.20.1 wrote; it must never be regenerated");
-        assertEquals(3, ReputationSavedData.FORMAT_VERSION,
+        assertEquals(4, ReputationSavedData.FORMAT_VERSION,
                 "the schema number tracks the Forge build exactly; the loader port does not move it");
         assertEquals("mcareputation", ReputationSavedData.DATA_NAME,
                 "the data file name is part of the save's identity and must not move");
@@ -143,7 +156,7 @@ class GoldenSavedDataCompatibilityTest {
     /**
      * The stored version is read from the file, then carried forward. A v1 file is recognised as v1
      * and migrated in place, which is why {@code loadedVersion()} reports the current format
-     * afterwards — 3 since 0.6.0, and the upgrade runs in one step.
+     * afterwards — 4 since 0.6.1, and the upgrade runs in one step.
      */
     @Test
     void loadingReportsTheStoredVersionRatherThanAssumingIt() throws IOException {
@@ -208,7 +221,7 @@ class GoldenSavedDataCompatibilityTest {
     // ------------------------------------------------------------------
 
     /**
-     * The whole of invariant 2 at the current format: the Forge 0.6.0 serializer's own output is
+     * The whole of invariant 2 at format 3: the Forge 0.6.0 serializer's own output is
      * byte-for-byte what this build writes for the same ledger.
      *
      * <p>{@code GoldenSavedDataTest} builds that ledger from loader-neutral state and asserts the
@@ -224,7 +237,18 @@ class GoldenSavedDataCompatibilityTest {
                 sha256(FIXTURE_V3),
                 "this file is evidence copied from the Forge branch; never regenerate it here");
         assertEquals(3, readFixtureV3().getInt("version"));
-        assertEquals(ReputationSavedData.FORMAT_VERSION, readFixtureV3().getInt("version"));
+    }
+
+    /** As above, for the current format: the file the Forge 0.6.1 serializer wrote, not a local copy. */
+    @Test
+    void theForgeFormatFourFixtureIsTheFileForgeWrote() throws IOException {
+        assertTrue(Files.isRegularFile(FIXTURE_V4),
+                () -> "the Forge format-4 fixture is missing from " + FIXTURE_V4.toAbsolutePath());
+        assertEquals("f09beea86e18b1722ad6a1f4d83d4fd964d6e893deabda6453c971fe20a56fc9",
+                sha256(FIXTURE_V4),
+                "this file is evidence copied from the Forge branch; never regenerate it here");
+        assertEquals(ReputationSavedData.FORMAT_VERSION, readFixtureV4().getInt("version"));
+        assertTrue(readFixtureV4().contains("standingOutbox"), "format 4 carries the standing journal");
     }
 
     /**
@@ -236,8 +260,8 @@ class GoldenSavedDataCompatibilityTest {
      */
     @Test
     void theProfileLayerCrossesLoadersIntact() throws IOException {
-        ReputationSavedData loaded = ReputationSavedData.loadPayload(readFixtureV3());
-        assertEquals(3, loaded.loadedVersion(), "nothing is migrated: this is already format 3");
+        ReputationSavedData loaded = ReputationSavedData.loadPayload(readFixtureV4());
+        assertEquals(4, loaded.loadedVersion(), "nothing is migrated: this is already format 4");
         assertFalse(loaded.isReadOnly());
 
         CommunityReputationRecord riverbend = loaded.player(ADA).orElseThrow()
@@ -264,14 +288,31 @@ class GoldenSavedDataCompatibilityTest {
         assertEquals(ProfileMigrationState.Coverage.MIGRATING, loaded.profileCoverage());
     }
 
-    /** Re-saving the Forge format-3 file must not move a byte, in either direction. */
+    /**
+     * Re-saving the Forge format-4 file must not move a byte, in either direction. The journal epoch
+     * is read back from the file, so unlike a fresh store this needs no patching.
+     */
     @Test
-    void reSavingTheForgeFormatThreeFileIsAFixedPoint() throws IOException {
-        CompoundTag fixture = readFixtureV3();
+    void reSavingTheForgeFormatFourFileIsAFixedPoint() throws IOException {
+        CompoundTag fixture = readFixtureV4();
         CompoundTag rewritten = ReputationSavedData.loadPayload(fixture)
                 .savePayload(new CompoundTag());
         assertEquals(fixture, rewritten,
                 "a save that crossed loaders must be writable back as the same tree");
+    }
+
+    /** A Forge format-3 file upgrades in place: the journal is added and nothing it carried moves. */
+    @Test
+    void theForgeFormatThreeFileUpgradesWithoutMovingAByteOfItsPayload() throws IOException {
+        CompoundTag fixture = readFixtureV3();
+        ReputationSavedData loaded = ReputationSavedData.loadPayload(fixture);
+        assertEquals(ReputationSavedData.FORMAT_VERSION, loaded.loadedVersion());
+        CompoundTag rewritten = loaded.savePayload(new CompoundTag());
+        assertEquals(fixture.getCompound("players"), rewritten.getCompound("players"));
+        assertEquals(fixture.getCompound("profileMigration"), rewritten.getCompound("profileMigration"));
+        assertTrue(rewritten.contains("standingOutbox"), "v4 adds an empty journal");
+        assertTrue(rewritten.getCompound("standingOutbox").getList("Entries", Tag.TAG_COMPOUND).isEmpty(),
+                "existing history is never fabricated into journal entries");
     }
 
     private static String sha256(Path file) throws IOException {
@@ -469,8 +510,8 @@ class GoldenSavedDataCompatibilityTest {
         ReputationSavedData loaded = ReputationSavedData.loadPayload(readFixtureV2());
 
         assertEquals(2, loaded.playerCount());
-        assertEquals(3, loaded.loadedVersion(),
-                "a format-2 file is upgraded to 3 in place, exactly as the Forge build upgrades it");
+        assertEquals(4, loaded.loadedVersion(),
+                "a format-2 file is upgraded to 4 in place, exactly as the Forge build upgrades it");
         assertEquals(ReputationSavedData.FORMAT_VERSION, loaded.loadedVersion());
         assertFalse(loaded.isReadOnly(), "format 2 is a past format of this build, not a future one");
         assertEquals(-25, loaded.score(ADA, OVERWORLD_3));
@@ -509,9 +550,9 @@ class GoldenSavedDataCompatibilityTest {
         CompoundTag rewritten = ReputationSavedData.loadPayload(readFixtureV2())
                 .savePayload(new CompoundTag());
 
-        assertEquals(3, rewritten.getInt("version"), "the v2 to v3 upgrade is the only difference");
+        assertEquals(4, rewritten.getInt("version"), "the v2 to v4 upgrade is the only difference");
         assertEquals(fixture.getCompound("players"), rewritten.getCompound("players"),
-                "format 3 must add fields without moving a byte of the format-2 player subtrees");
+                "formats 3 and 4 must add fields without moving a byte of the format-2 player subtrees");
         assertEquals(fixture.getList("decayImmune", Tag.TAG_COMPOUND),
                 rewritten.getList("decayImmune", Tag.TAG_COMPOUND));
     }

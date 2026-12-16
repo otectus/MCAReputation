@@ -65,7 +65,7 @@ than a partial one. `/mcareputation validate` reports everything at once, naming
 |---|---|:---:|---|
 | `display` | text component or string | ✔ | The line shown in the deeds list. See *Display templates* below. |
 | `default_delta` | int | ✔ | What this deed is normally worth. Negative harms standing. |
-| `visibility` | enum | ✔ | `private`, `witnessed`, `village`, or `global`. |
+| `visibility` | enum | ✔ | `private`, `witnessed`, `village` (`"public"` accepted as alias), or `global`. |
 | `severity` | enum | ✔ | `trivial`, `minor`, `moderate`, `major`, `severe`. Affects presentation and pruning order — **never** the score. |
 | `tags` | string list | | Up to 16, lower-cased. Used by conditions and selectors. |
 | `retention_ticks` | long | | How long a zero-contribution record is kept. Omit to keep it indefinitely. |
@@ -84,7 +84,7 @@ than a partial one. `/mcareputation validate` reports everything at once, naming
 |---|---|
 | `private` | Only a subject of the deed itself. Never spreads. **Contribution must be `0`** — private incidents are memory, not standing. |
 | `witnessed` | Witnesses immediately; every other resident after their own deterministic rumour delay. |
-| `village` | Every current resident, immediately. |
+| `village` | Every current resident, immediately (`"public"` is accepted as a datapack load alias for `"village"`). |
 | `global` | Reserved for a future cross-village system. Accepted and stored, treated exactly as `village` today. |
 
 A `witnessed` deed that nobody saw has no public consequence. Depending on `retain_unwitnessed` it is
@@ -156,6 +156,14 @@ Every slot is always supplied, so a lang string may use as few as it likes, and 
 cannot break an existing translation. A missing fact becomes an empty string, never `null`. A display
 that already carries its own `with` arguments is left exactly as authored.
 
+One scoped exception: Townstead 0.8.0's three deeds (`townstead:building_raised`,
+`townstead:building_upgraded`, `townstead:spirit_tier_reached`) were written for a different slot
+convention and carry no subjects, so while their definitions still use Townstead's own display keys this
+mod renders them from their stored context instead ("Helped establish the village's Bakery"). The
+building's name is its `buildingType.<id>` translation, resolved on the reader's client. To use your own
+text, override the definition at the same path (`data/townstead/mcareputation/incidents/<name>.json`) with
+any other `display`; the rule then leaves it alone. Details in [docs/TOWNSTEAD.md](docs/TOWNSTEAD.md).
+
 ### Gossip
 
 ```json
@@ -163,7 +171,8 @@ that already carries its own `with` arguments is left exactly as authored.
 ```
 
 `with` names up to four variables — `player`, `subject`, `subject_2`, `source_title`, `giver`,
-`amount`, or any context key — bound in order as the phrase's arguments. `tone` is a free-form label
+`amount`, or any context key — bound in order as the phrase's arguments (under Townstead 0.8.0's own
+phrases, `building` is the building's translated name rather than its raw type id). `tone` is a free-form label
 MCA: Conversations maps onto its own line pools; an unknown tone falls back to neutral rather than
 failing. Reputation never writes the sentence itself: it supplies the key and the facts, Conversations
 supplies the voice.
@@ -358,7 +367,7 @@ no profile contributes, and repairing the deed it refers to is a resolution, not
 | `credit_schedule_bp` | ✔ | The percentage, in basis points, for the 1st, 2nd, 3rd … qualifying deed in the window. Up to 32 entries, and **non-increasing**: a schedule that rose again would restore full credit to a player who simply kept going. |
 | `tail_bp` | | What every occurrence past the schedule is worth. Default `0`, and it may not exceed the last scheduled entry. |
 | `scope` | | `player_community` (default) or `player_global`. Global is *stricter*, never more generous — it reads as the sum of the per-community counters, because a wider scope that resolved more generously would make declaring it the exploit. |
-| `subject_limit` | | A **second ceiling** on one named participant, never a parallel allowance: the effective percentage is `min(group, subject)`. Rotating beneficiaries resets the ceiling, not the allowance. `role` is the subject role to count, e.g. `beneficiary`. |
+| `subject_limit` | | A **second ceiling** on one named participant, never a parallel allowance: the effective percentage is `min(group, subject)`. Rotating beneficiaries resets the ceiling, not the allowance. `role` is the subject role to count (e.g. `beneficiary` also matches `rescued`/`cured`/villager `subject`; `client` also matches `giver`/villager `subject`). |
 
 Credit only ever *reduces*. A non-positive contribution is returned unchanged whatever the schedule
 says, structurally rather than by a caller remembering to check, so no policy and no authoring mistake

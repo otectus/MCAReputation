@@ -73,12 +73,7 @@ chat spam — those overlap MCA's own hearts and are trivially farmable. Everyth
 authored content: quests, projects, situations, conversation choices, datapacks, and commands.
 
 ### The Standing screen
-A **Standing** button on MCA's own villager interaction screen (plus an optional keybind, unbound
-by default) opens a clean summary: the village, your tier and progress toward the next, your
-titles, and the scrollable list of what they remember. It is drawn from texture sprites in
-vanilla's own container idiom — the same panel frame, the same two text colours, a real draggable
-scrollbar — so it reads as part of the game rather than as a menu bolted on beside it. Prefer
-mystery? A client toggle hides exact numbers and shows only tiers and qualitative progress.
+A **Standing** button on MCA's own villager interaction screen (defaulting to the bottom-left corner and shifting automatically to avoid overlapping other mods' buttons, plus an optional keybind, unbound by default) opens a clean summary: the village (using its real MCA village name), your tier and progress toward the next, your titles, and the scrollable list of what they remember. It is drawn from texture sprites in vanilla's own container idiom — the same panel frame, the same two text colours, a real draggable scrollbar — so it reads as part of the game rather than as a menu bolted on beside it. Prefer mystery? A client toggle hides exact numbers and shows only tiers and qualitative progress.
 
 You can also see your standing outside the screen: a scoreboard objective tracks your tier with
 each village, and your tier name can appear in the player tab list. Both are off by default,
@@ -93,7 +88,7 @@ changes behavior only: no saved record is ever deleted by a config change.
 
 ## Requirements
 
-**Language:** English.
+**Languages:** English, Spanish (`es_es`), Simplified Chinese (`zh_cn`).
 
 | | |
 |---|---|
@@ -103,6 +98,11 @@ changes behavior only: no saved record is ever deleted by a config change.
 | **Optional** | MCA: Quests (1.21.1) — quests, projects, and situations become named public deeds |
 | **Optional** | MCA: Conversations (1.21.1) — villagers gossip about your actual deeds and treat you accordingly |
 | **Optional** | MCA: Crime (1.21.1) — safe to install alongside; the two mods agree on who detects villager harm |
+| **Optional** | MCA: Kingdoms — durable faction standing sync and shared village standing |
+| **Optional** | MCA: Mob Compatibility — hostile raiders excluded from villager checks; rescued guards/recruits attributed to villagers |
+| **Optional** | MCA: Corpses — corpse looting and villager revival deeds, gated by `enableCorpsesIntegration` |
+| **Optional** | Runic Skills — optional companion progression integration (`API version 2`) |
+| **Optional** | Townstead 0.8.x (third-party) — its building and spirit deeds read as proper sentences here, and can be switched off from this side; no NeoForge build of Townstead 0.8.x is published yet |
 
 > This is an **add-on** — MCA Reborn must be installed for it to do anything.
 
@@ -157,6 +157,19 @@ decay, gossip and witnesses come out identical whichever mod saw it, and giving 
 restores detection here on the very next event, no restart. `/mcareputation debug authorities`
 says who currently holds what.
 
+## Optional: Townstead compatibility
+
+Townstead 0.8 files three deeds of its own into this mod: a building established, a building upgraded, a
+village spirit milestone. This release renders them as readable lines ("Helped establish the village's
+Bakery", in each player's own language), lets a server switch Townstead-sourced deeds off with
+`enableTownsteadIntegration` without losing any history, and adds `/mcareputation debug townstead`, which
+shows what the installed Townstead offers, what it sent, and how each deed was answered. Townstead keeps
+its own deed producer, its Chronicles and its political standing; a new Townstead life keeps your
+standing here. There is no Standing button in Townstead's dialogue screen yet: use the Open Standing key.
+**On NeoForge this is ready but untested against Townstead 0.8:** none is published for NeoForge yet, nor
+the MCA build it pins. The current NeoForge Townstead, 0.7.6, has no deeds to file here; this mod
+recognises it and simply leaves the adapter off.
+
 ---
 
 ## Configuration
@@ -209,6 +222,7 @@ platform; bridges built against version 1 must re-target and recompile.
 
 ## Status & license
 
+**0.6.5** — parity with Forge 0.6.4 (live/cached village names) and 0.6.5 (repeat-credit, policy-snapshot, read-only, UI/network fixes, and full Runecraft RPG companion compatibility).
 **0.4.1** — adds the compile-only API artifact for add-ons.
 **0.4.0** — unreleased, in active development.
 **0.3.0** — first public release on NeoForge 1.21.1.

@@ -5,36 +5,229 @@ All notable changes to MCA: Reputation.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.0] — unreleased
+## [0.7.1] — 2026-12-14
 
-**Carries the upstream Forge 0.6.0 feature set to Minecraft 1.21.1 / NeoForge.** Standing answers how
-much a village likes you. This release adds the other half: what it knows you **for**, and how widely.
-The two are separate quantities on separate clocks, authored in separate datapack files, and stored in
-separate channels — because a player can be famous for the wrong things, or quietly well-regarded and
-recognised by nobody, and one number cannot say both.
+Mirrors Forge `0.7.1`. Eliminates `resolve()` NullPointerException log spam from server-free companion probes, reduces per-hit hot-path overhead in gameplay event hooks and core incident authority checks, and adds a dedicated read-only integration switch query to the API. Save format (`4`), network protocol (`"6"`), and API version (`2`) are unchanged; no config key was added, renamed, or removed.
 
-The second theme is that a service repeated is worth less than the first. Wrongdoing is not: a second
-assault costs exactly what the first one did, structurally rather than by a caller remembering to check.
+### Added
+- **`McaReputationApi.isIntegrationEnabled(@Nullable ResourceLocation source)`:** additive, read-only, server-free API query returning whether both the master switch (`isEnabled()`) and `source`'s companion switch (`[integration]`) allow writes. Replaces the need for companion bridges (such as `MCA: Crime`) to probe `McaReputationApi.resolve(...)` with a `null` server.
 
-| Mod | Version |
-|---|---|
-| Minecraft | `1.21.1` (metadata range `[1.21.1,1.21.2)`) |
-| NeoForge | `21.1.249+` (metadata range `[21.1.249,21.2)`) |
-| Java | `21` |
-| MCA Reborn | `7.7.x` (metadata range `[7.7,8)`) — built and verified against `7.7.36-beta.3+1.21.1` |
-| MCA: Quests | `1.1.0+` (optional, requires API version 2) |
-| MCA: Conversations | `2.0.0+` (optional, requires API version 2) |
-| MCA: Crime | `0.1.0+` (optional) |
+### Fixed
+- **Null-server / null-argument `resolve()` log spam (`ReputationService.resolve`, `resolveWith`, `resolveBySelector`, `resolveBySelectorWith`, `resolveBound`, `resolveBoundWith`):**
+  - Null `MinecraftServer` and null required arguments (`ctx`, `playerId`, `community`, `incidentId`, `status`, `source`) now return `ResolutionResult.Reason.DISABLED` (when Reputation is disabled) or `ResolutionResult.Reason.INVALID` cleanly before constructing `ServiceContext.of(server)` or calling `ctx.isServerThread()`.
+  - Prevents `[MCA: Reputation] resolve() failed for player null incident null; nothing was written` + `NullPointerException` (`this.val$server` is null) spam when companions probe `McaReputationApi.resolve(null, null, null, null, IncidentStatus.ATONED, SOURCE)` from `CrimeReputationCompat.writesAccepted()`.
+  - `McaReputationApi.gameTime(null)` now returns `0L` directly without raising and catching a `NullPointerException`.
+  - Both `ReputationService.resolveBySelectorWith` overloads now catch unexpected failures and return `ResolutionResult.Reason.ERROR` to uphold the API's no-throw contract.
 
-**Numbers that moved:** the network protocol goes `"5"` → `"6"`, because the snapshot reply now carries
-a profile subpayload and a request stamp; a client and server must run matching versions of this mod.
-The Forge line goes `"4"` → `"5"` for the same release — **the two channels are separate lineages and
-have never been wire-compatible, so the numbers are not a comparison.** The save format goes `2` → `3`,
-the same number and the same bytes as the Forge build, and a world still crosses between the two
-loaders at the same format number. `McaReputationApi.getApiVersion()` is unchanged at `2`: everything
-below is additive, including the whole `api.profile` surface, and the companions' NeoForge branches
-gate on `2`. Forge's API version is `1` for this same surface, for the reason the 0.5.0 entry gives —
-the `api.event` types here extend `net.neoforged.bus.api.Event`.
+### Changed
+- **Hot-path event & authority gate ordering (`ReputationGameplayEvents`, `ReputationDeedEvents`, `CoreIncidentAuthorities`):**
+  - `CoreIncidentAuthorities.claims(...)` now checks `authority.declaredKinds()` / `undeclaredAllows(...)` **before** calling `authority.owns(kind)` or `authority.canDeliver(kind)` so authorities that declare only assault/killing are never queried on unrelated kinds (rescue, cure, raid, PvP).
+  - `CoreIncidentAuthorities.isClaimed(CoreIncidentKind)` now reads `McaReputationConfig.coreAuthorityUndeclaredKinds()` directly instead of allocating a full `ReputationPolicy` snapshot on every damage/death event.
+  - `ReputationGameplayEvents.onLivingHurt` / `onLivingDeath` and `ReputationDeedEvents.onThreatKilled` / `onVillagerCured` now filter out non-villager entities, below-threshold chip damage, and non-player damage before consulting `CoreIncidentAuthorities.isClaimed(...)`.
+
+## [0.7.0] — 2026-12-13
+
+Mirrors Forge `0.7.0`. Visual overhaul of the Standing screen, MCA interaction button, and milestone toasts with a custom 256×256 muted charcoal/slate-grey and weathered-parchment sprite atlas matching MCA: Conversations (with Stoneborn GUI text-shader compatibility), plus documentation updates covering 0.6.4–0.6.6 behavior and NeoForge parity. Save format (`4`), network protocol (`"6"`), and API version (`2`) are unchanged; no config key was added, renamed, or removed.
+
+### Added
+- **`StonebornButton` (`client/StonebornButton.java`):** nine-sliced slate-grey button widget with idle, hover/focused, and disabled states, optional leading 32×32 atlas icons (`LAUREL`, `CHEVRON_LEFT`, `CHEVRON_RIGHT`, `LEDGER`, `MEDALLION`, `QUILL`), and automatic label down-scaling when narrow.
+- **Deterministic GUI atlas generator (`tools/generate_cinematic_reputation_textures.py`):** generates and `--check`-verifies both `assets/mcareputation/textures/gui/cinematic/reputation.png` and `assets/mcareputation/textures/gui/reputation.png`, enforcing zero blue-dominant pixels and 1-pixel icon cell padding (`tools/GenerateGuiTexture.java` is retained for historical reference).
+- **`StonebornGuiThemeTest`:** JUnit verification (using `TestPaths.mainResources()` under ModDevGradle) for WCAG ≥ 4.5:1 contrast across charcoal-slate and parchment surfaces, Stoneborn GUI text-shader compatibility (`0xFF68513A` whitelist and disabled-text channel > 170), 256×256 atlas dimensions, zero blue-dominant pixels, non-empty padded 32×32 icon cells, and removal of the superseded vanilla-container GUI sprites.
+
+### Changed
+- **Standing screen & HUD visual overhaul (`GuiTextures`, `GuiPalette`, `ReputationScreen`, `SpriteButton`, `ReputationClient`):**
+  - Replaced the pre-0.7.0 vanilla-container GUI sprites (`assets/mcareputation/textures/gui/sprites/reputation/*` and `GuiSpriteMetadataTest`) with the 256×256 muted charcoal/slate-grey and weathered-parchment sprite atlas (`textures/gui/cinematic/reputation.png`, mirrored to `textures/gui/reputation.png`), matching Forge `0.7.0` and MCA: Conversations' default cinematic palette. Because Minecraft 1.21.1 removed `GuiGraphics#blitNineSliced`, `GuiTextures` provides a local repeating nine-slice helper over `GuiGraphics#blit`.
+  - Added a dimmed screen backdrop (`backdropDim`, drawn directly alongside `renderWidgets` so 1.21.1's `Screen.render` blur pass never blurs the panel), a nine-sliced `48×48` charcoal-slate outer frame with pewter trim, an elevated title banner plaque (`titleBanner`) with leading Laurel icon and auto-scaled title, a `48×48` weathered-parchment deed-ledger well, thicker progress track/fill (`7 px`) and engraved separator rule (`3 px`), and matching scroller groove/thumb sprites.
+  - Switched the Standing screen's `Done`, profile `Details` toggle (with Quill icon), and paging `SpriteButton` chevrons, as well as MCA's interaction-screen `Standing` button (with Laurel icon), to the matching nine-sliced slate-grey button chrome.
+  - Updated `GuiPalette` and `ReputationScreen` text rendering to use shadowed ivory/light-grey ink (`0xFFE3DFD4` / `0xFFBDBAB1`) on dark charcoal surfaces and unshadowed dark ink (`0xFF302D29` / `0xFF68513A`, Stoneborn text-shader safe) inside the parchment deed well; adjusted panel height (`212` max), banner spacing (`height >= 232`), Deeds heading Ledger icon, and `Details` button width.
+- **Milestone toast (`ReputationTierToast`):** replaced the vanilla `toast/advancement` sprite with the custom `160×32` charcoal-slate plaque, `20×20` `MEDALLION` icon, shadowed title/body ink, and automatic horizontal scaling when long tier or village names exceed the toast width.
+- **Packaging verification (`build.gradle` `checkJarContents`):** requires `assets/mcareputation/textures/gui/cinematic/reputation.png` and `assets/mcareputation/textures/gui/reputation.png` and forbids the superseded `sprites/reputation/` files.
+- **Documentation (`docs/`):** synced `COMMANDS.md`, `COMPATIBILITY.md`, `CONFIGURATION.md`, `FAQ.md`, `GETTING_STARTED.md`, `PACK_AUTHORS.md`, `PROFILES_AND_OPINIONS.md`, `README.md`, `STANDING_AND_DEEDS.md`, `TOWNSTEAD.md`, and `manifest.json` to full parity with Forge `0.7.0` (`docs/PORT_PARITY.md` and `MODMAP.md` updated).
+
+## [0.6.6] — unreleased
+
+Mirrors Forge `0.6.6`. Config files stay readable to config editors after the loader repairs them. Save format (`4`), network protocol (`"6"`), and API version (`2`) are unchanged; no config key was added, renamed or removed.
+
+### Fixed
+- **Jupiter "missing entry" warnings for `coreAuthorityUndeclaredKinds` and `reputationButtonCorner` (`McaReputationConfig.canonicalizeEnumValues`, `ReputationConfigLifecycle`):** when the loader inserted or repaired either enum setting (fresh install, upgrade from a file without the key, or a missing / wrong-typed value), it kept the default in memory as an `Enum` object while writing its name to disk, and Jupiter reported the key as missing until the next launch. Enum values are now held as their exact constant names after every config load and reload. A case variant the loader accepts (`"top_right"`), which Jupiter rejected on every launch, is rewritten as the constant's name (`"TOP_RIGHT"`) and keeps its meaning. A value that names no constant is still left to the loader's own warning and repair; every other key is untouched.
+- The loader's one-time "Configuration file … is not correct. Correcting" message is expected after a fresh install or an upgrade that adds keys, and no longer leaves either enum setting in a state a config editor rejects; an unchanged second launch is clean.
+
+### Added
+- `ConfigEnumCanonicalizationTest`: fresh common and client files, older files keeping their custom values, case variants, wrong-type recovery, and unknown names left to validation.
+
+## [0.6.5] — 2026-12-05
+
+Brings the 1.21.1 NeoForge port to full feature and bug-fix parity with Forge `0.6.4` and `0.6.5`: live/cached MCA village name resolution, bug fixes across repeat credit, policy snapshots, read-only stores, client UI, and feedback, plus full compatibility with the Runecraft RPG companion stack (`MCA: Corpses`, `MCA: Mob Compatibility`, `MCA: Quests`, `MCA: Conversations`, `MCA: Crime`, `MCA: Kingdoms`, `Townstead 0.8.x`, and `Runic Skills`). Save format (`4`), network protocol (`"6"`), and API version (`2`) are unchanged.
+
+### Added
+- **`enableCorpsesIntegration`** in `[integration]` (`true` by default): gates writes attributed to `mcacorpses:*`, matching the other companion toggles (and included in `/mcareputation debug integrations`).
+- **Conditional companion fallback profiles** (`CompanionFallbackProfiles`): when `mcacorpses:corpse_looted` or `mcacorpses:villager_revived` incident definitions are loaded without bundled profile JSONs, fallback profiles seed automatically during reload preparation (with zero warnings or extras when `mcacorpses` is absent).
+- **`neoforge.mods.toml` optional `BEFORE` dependencies** for `mcacorpses`, `mcamobcompat`, and `runicskills`, plus `ModpackCompatibilityTest` pinning `RunicSkills` API v2 linkage, `"public"` visibility alias, `mcacorpses` fallback validation, and `mcamobcompat_hostile`.
+- **Parity & regression tests:** added `CommunityNameResolutionTest`, `RepeatCreditSubjectResolutionTest`, `TitleReadOnlyTest`, `StandingButtonLayoutTest`, and `ModpackCompatibilityTest`, updated `McaReputationApiTest`, `FeedbackMergeTest`, `SnapshotIdentityTest`, `RequestThrottleTest`, `RequestPacingTest`, `ConfigParityTest`, `NeoForgeMetadataTest`, `OptionalClassloadTest`, `ForgeTreeParityTest`, and synced `StandingOutbox` / `StandingOutboxTest`.
+
+### Changed
+- **Public visibility compatibility alias:** `IncidentVisibility` now accepts `"public"` (case-insensitive) on datapack/JSON deserialization as an alias for `"village"` while continuing to serialize as `"village"`.
+- **Hostile mob-compat proxy & FakePlayer filtering (`McaCompat`, `WitnessResolver`, `ReputationGameplayEvents`, `ReputationDeedEvents`):** excludes hostile raider persons marked with `mcamobcompat_hostile` from villager assault, killing, self-defense, witness, and rescue attribution; resolves `mcamobcompat:proxy` bridged Guard Villagers / Villager Recruits during rescue detection; filters `FakePlayer` automation actors out of crime attribution, cures, raids, PvP, login, and online reconciliation sweeps.
+- **Registry hygiene:** replaced the anonymous `static` registration initializer in `McaReputationMod` with named `COMMUNITY_ARGUMENT` (`DeferredHolder`).
+- **`/mcareputation validate` & `/mcareputation debug authorities`:** `validate` now validates the live profile registry bundle and includes lenient-mode sanitised profile problems from the latest reload; `debug authorities` also prints registered `CoreIncidentExemptions`.
+- **Townstead & compatibility documentation:** synced all `docs/` player/author guides, aligned `docs/TOWNSTEAD.md` (`0.8.x` / `0.8.1`), and updated `docs/PORT_PARITY.md` and root docs.
+
+### Fixed
+- **Live & cached village names (Forge `0.6.4` parity):** `CommunityResolver.readMetadata`, `ServiceContext.resolveMetadata`, `ReputationService`, `ReputationFeedback`, `McaReputationApi.gossipCandidate`, `ReputationNetwork`, `ReputationDeedEvents`, and player-facing `/mcareputation` subcommands (`get`, `history`, `add`, `set`, `title list`, `top`, `community decay`) now resolve and cache actual MCA village names across writes, reads, and renames, ignoring blank MCA strings and falling back to `"Village #<id>"` only when neither MCA nor history has a name.
+- **Repeat-credit first deeds & global scope (`CreditWindowTrackers`, `PlayerReputationRecord`, `ReputationService`, `ReputationDeedEvents`):** first-ever deeds for a new player or new community under `subject_limit` policies now start at ordinal `0` (`100%` credit) rather than hitting `SUBJECT_MISSING`; `PLAYER_GLOBAL` reservations verify against global pre-consumption counts across communities without false staging-mismatch errors; `subjectKey` maps companion role-family synonyms (`beneficiary` ↔ `rescued`/`cured`/villager `subject`, `client` ↔ `giver`/villager `subject`).
+- **Policy-snapshot consistency (`ReputationService`):** removed mid-transaction live `McaReputationConfig` reads from `commit`, `derive`/`applyTierTransition`/`publishReconcile`, `supersedeInternal`, `resolveWith`, `selectIncidentsWith`, `gossipStoryWith`, `villagerKnows`, `adjustBaseline`, and `importLegacyWith`.
+- **Read-only store guards:** `TitleService` (`grantVillage`, `grantGlobal`, `revoke`), `ReputationGameplayEvents.recordAssault`, and `/mcareputation` mutating commands (`add`/`set`, `incident pin`, `title`, `community decay`, `debug profilemigration run`) now refuse cleanly without mutating memory or printing false `AUDIT` success messages when loaded saved data is read-only.
+- **Feedback merging (`ReputationFeedback`):** same-tick opposite tier crossings (`stranger -> wary -> stranger`) settle cleanly to the net tier change instead of announcing phantom drops/promotions, and repeated milestone toasts within the same tick are deduplicated.
+- **Unsolicited snapshot race (`SnapshotIdentity`, `RequestThrottle`, `ClientReputationData`, `RequestPacing`, `ReputationNetwork`):** server-pushed `openScreenWithSnapshot` now drops deferred server requests and clears stale client `outstanding`/`awaiting`/`parked` request state so delayed polling replies never overwrite pushed selections.
+- **Client UI (`ReputationScreen`, `McaScreenCompat`, `ReputationClient`):** mouse wheel scrolling now captures only inside the ledger/scrollbar well; footer hides `0 of N` when `selectedCommunityIndex == -1`; the Standing button resolves the interacted villager entity directly on `InteractScreen` when exposed and dynamically avoids overlapping existing widgets.
+
+## [0.6.4] — consolidated into [0.6.5] on NeoForge 1.21.1
+
+All Forge `0.6.4` village-name resolution changes are included directly in NeoForge `0.6.5`.
+
+## [0.6.3] — unreleased
+
+The Standing button moves out from under MCA's villager information, and the latest MCA is verified. Save
+format, network protocol and API generation are unchanged.
+
+### Compatibility
+- MCA 7.8.0-beta.1: compiled against it and `McaBinaryAbiTest` run against it (`-Pmca_version=7.8.0-beta.1+1.21.1`);
+  every audited member, required and optional, exists. The build stays pinned to the audited 7.7.36-beta.3 jar.
+
+### Changed
+- The **Standing** button on MCA's interaction screen now sits in the **bottom-left** corner by default; in the top-left
+  MCA's villager information covered it. Client setting `display.reputationButtonCorner` (`TOP_LEFT`, `TOP_RIGHT`,
+  `BOTTOM_LEFT`, `BOTTOM_RIGHT`) moves it.
+
+## [0.6.2] — unreleased
+
+**Carries the Forge 0.6.2 release — Townstead 0.8.0 compatibility, first stage — to Minecraft 1.21.1 /
+NeoForge, at parity with the Forge branch.** Townstead already files three deeds into this mod — a building
+established, a building upgraded, a village spirit tier reached — and tells this mod's incidents in its own
+Chronicles. This release makes that partnership readable, switchable and diagnosable from this side without
+taking any of it over: Townstead keeps its producer, its projection and its political standing. Save
+format, network protocol and API generation are unchanged; nothing in an existing world is reset, rewritten
+or backfilled. Townstead 0.8.0 has no published NeoForge build yet (2026-11-01), nor does the MCA 7.7.37 it
+pins, so on this branch the code is in place and tested but has not met a Townstead 0.8; see
+[docs/TOWNSTEAD.md](docs/TOWNSTEAD.md) and [docs/PORT_PARITY.md](docs/PORT_PARITY.md), which lists every
+difference from Forge and why.
+
+### Added
+
+- **`enableTownsteadIntegration`** in `[integration]` (default on). Every write and resolution attributed
+  to the `townstead` namespace is gated by it, as the other companions' writes are by theirs. Off refuses
+  them as `DISABLED` and keeps no receipt or queue, so turning it back on pays nothing out for the time it
+  was off; standing already earned stays, and no other companion's switch is touched.
+- **An optional Townstead adapter** (`compat/townstead`), the same classes as Forge's. The typed half binds
+  Townstead's public `api.v1` and is loaded by name only once Townstead is installed; no other class names a
+  Townstead type. At each server start one line reports what the installed Townstead offers — village
+  queries, events, world settings, Chronicles, politics — each with a reason when unusable; a Townstead
+  without `api.v1` (0.7.x, the current NeoForge release) is reported as unsupported and everything else runs
+  as before. Event subscriptions are taken per world and closed when the server stops. The adapter only
+  reads: it registers no deed producer and no Chronicle projection.
+- **The compile-only api.v1 jar is built from Townstead's pinned source commit for NeoForge**
+  (`buildTownsteadApi`, SHA-256 pinned, `verifyTownsteadApi`), because there is no published NeoForge 0.8.0
+  to extract it from as Forge does; it is never a Forge jar. Once one is published, `extractTownsteadApi
+  -PtownsteadPublishedJar=<jar>` takes the classes from the release instead, after its SHA-1 is pinned
+  (`townstead_artifact_sha1`), and the same property turns on the binding probe's published-artifact checks.
+- **`/mcareputation debug townstead`** (permission 2): versions and API generation, binding state with its
+  reason, ownership, the switches in effect, each capability, Townstead's systems in this world, every
+  Townstead write this session by outcome (a contained failure is never reported as a rejection), the last
+  accepted and last refused deed, Townstead's own building and spirit events beside the deeds accepted, the
+  village under the executor matched by exact id, and the current political and rebirth policy.
+- **Readable Townstead deed lines.** While Townstead 0.8.0's own definitions are loaded, its three deeds
+  read "Helped establish the village's Bakery" instead of " raised a  for the village", with the building's
+  `buildingType.<id>` label resolved on each client and a readable fallback for a removed type; under
+  Townstead's own gossip phrases the `building` argument is that label too. The stored id is never
+  localised; a pack that overrides the definition keeps its own text.
+- **Spanish and Chinese translations** (`es_es`, `zh_cn`), the same files as the Forge branch, covering every
+  string including the new Townstead ones.
+- `/mcareputation debug integrations`, this branch's own diagnostic, now lists the `kingdoms` and
+  `townstead` switches beside `quests`, `conversations` and `crime`.
+- `neoforge.mods.toml` declares Townstead as an optional `BEFORE` companion with the family's Townstead
+  range: Townstead consumes this mod, so it orders after it, and this mod reads Townstead only once a server
+  exists.
+- Tests: everything the Forge branch added (the switch on every gated path, the presentation rule, the
+  intake tally, absence, a Townstead without `api.v1`, a failed binding, revision 1 and 2, partial facade
+  failure, one set of subscriptions per world, `TownsteadBindingProbeTest`, the isolation checks), with the
+  api.v1 classes reaching the unit-test JVM as a game library (`townsteadApiTestJar`,
+  `FMLModType: GAMELIBRARY`) because ModDevGradle's FML test runner would otherwise load them beside, not
+  with, Minecraft. Two new parity locks: `ForgeTreeParityTest` compares the whole Townstead surface with the
+  Forge tree line for line, after only the listed platform substitutions; `LocaleParityTest` keeps every
+  translation key-for-key and argument-for-argument with English. `ConfigParityTest` pins the new key and
+  every integration switch's default; `NeoForgeMetadataTest` pins the Townstead entry.
+
+### Not in this release
+
+As on Forge (docs/TOWNSTEAD.md): verified contributor attribution and producer recovery for Townstead's
+deeds, a faithful Chronicle projection with Reputation's knowledge rules, credit for aid, donations,
+commissions and training, a political policy that drops Townstead's own deed points, life-scoped standing
+across a Townstead rebirth, and a Standing entry in Townstead's dialogue screen all wait on Townstead.
+Townstead's deed definitions declare no social profile, and no compatibility datapack adds one: those deeds
+are credited by report, and frozen profile evidence would carry that guess forever. A new Townstead life
+keeps the account's standing. Specific to this branch: the MCA build Townstead 0.8.0 pins for NeoForge,
+7.7.37, is not published, so `McaReflect` has not been audited against it (this branch stays on
+7.7.36-beta.3, and Forge's MCA 7.7.1-beta.5 probe has no counterpart here).
+
+## [0.6.1] — unreleased
+
+**Carries the upstream Forge 0.6.1 release to Minecraft 1.21.1 / NeoForge, and with it this branch is
+back at parity with the Forge line.** Its centre is a durable **standing journal** for companion mods
+that keep a political standing of their own (MCA: Kingdoms' faction layer, formerly Ultima Kingdoms, is the first consumer):
+every scored change to a player's local standing is appended to a world-saved journal, and a
+registered consumer reads it in order and acknowledges what it has applied, so a crash or restart can
+neither lose nor double-count a change. This section also gathers the parts of Forge 0.6.1 that were
+carried across earlier — the 2026-09-27 family integration pass and the 2026-09-30 audit remediation —
+which previously sat under 0.6.0.
+
+**Numbers that moved:** the save format goes `3` → `4`, the same number and the same bytes as Forge
+0.6.1: `GoldenSavedDataTest` reproduces the Forge-written format-4 file byte for byte (with only the
+new store's random journal epoch copied across), and
+`GoldenSavedDataCompatibilityTest` pins its SHA-256 and reads it back unchanged. An existing world
+migrates on first load; v4 adds an empty journal, and existing scores are never replayed into it. A
+0.6.0 jar opening a v4 world loads nothing, writes nothing and leaves the file untouched, so
+downgrading needs the backup taken before the upgrade. The network protocol (`"6"`) and
+`getApiVersion()` (`2`) are unchanged: every addition is additive. Requirements are those of 0.6.0.
+
+### Changed — MCA: Kingdoms rename (2026-10-01, mirrored from Forge)
+
+- `enableKingdomsIntegration` gates writes from `mcakingdoms` and from the pre-rename `ultima_kingdoms`; the old
+  switch name, `enableUltimaKingdomsIntegration`, is still read, and either one off refuses.
+- A journal consumer registered as `mcakingdoms:*` adopts the cursor and captures of its `ultima_kingdoms:*`
+  predecessor, or forgets an idle old cursor. `neoforge.mods.toml` declares `mcakingdoms` and keeps
+  `ultima_kingdoms` for one release.
+
+### Added — standing journal (mirrored from Forge 0.6.1)
+
+- **Standing journal API.** `registerStandingConsumer`, `unregisterStandingConsumer`,
+  `pollStandingChanges`, `ackStandingChanges` and `flushStandingChanges` on `McaReputationApi`, with the
+  records `StandingConsumer`, `StandingEnvelope`, `StandingDelivery`, `StandingDeliveryBatch`,
+  `StandingRegistration`, `StandingAckResult` and `CaptureResult`. A consumer starts at the current
+  journal tail, captures each envelope as `READY`, `IGNORED`, `UNMAPPED` or `FAILED`, and polls at most
+  1,024 entries at a time. Entries every consumer has acknowledged are trimmed at save, and a save
+  keeps no more than `[integration] standingJournalMaxEntries` (default 4,096) entries in any case: a
+  consumer further behind than that lapses, its next poll reports `GAP`, and it resumes from the oldest
+  entry kept (API.md, "Standing journal"). Without the bound, a consumer that stalled, or whose mod was
+  removed after registering once, would have held every later change in the save for the life of the
+  world. `flushStandingChanges` saves only when the journal or a cursor has changed.
+- **`/mcareputation standing consumers [forget <id>]`** shows the journal's size and every consumer
+  cursor (permission 2), and drops the cursor of a consumer whose mod is gone for good (permission 3).
+- **`standingBaselines(server)`**, a read-only snapshot of every canonical local standing for explicit
+  migration tools. It creates no records, reconciles no decay and fires no events.
+- **`deliverStandingEffect(...)`**, one companion-owned effect on one community with a durable receipt.
+  The operation key is scoped by producer namespace, player and community, so a retry never applies
+  the effect twice and no other community changes.
+
+### Changed — standing journal
+
+- **The world file is saved synchronously and durably.** NeoForge 1.21.1's own `SavedData.save`
+  writes on an IO worker and marks the data clean before the write has happened, logging a failure
+  rather than reporting it. That cannot carry a journal whose consumer cursors may only advance once
+  the entries are on disk, so `ReputationSavedData` now overrides it: the file is written on the
+  calling thread through `state/DurableDataWriter` (NeoForge's atomic `IOUtilities.writeNbtCompressed`
+  plus a best-effort directory flush), and the journal is marked durable only after the write
+  returns. A failed write keeps the store dirty for the next save. The Forge build does the same with
+  its own writer.
 
 ### Added — family integration pass (2026-09-27, mirrored from Forge 0.6.1)
 
@@ -89,6 +282,37 @@ the `api.event` types here extend `net.neoforged.bus.api.Event`.
   server thread, exactly as `getSnapshot` and the opinion queries already did. No signature changed.
 - `/mcareputation debug standing` also prints what the player's client was last sent (community,
   score, tier, next threshold, request stamp, age).
+
+## [0.6.0] — unreleased
+
+**Carries the upstream Forge 0.6.0 feature set to Minecraft 1.21.1 / NeoForge.** Standing answers how
+much a village likes you. This release adds the other half: what it knows you **for**, and how widely.
+The two are separate quantities on separate clocks, authored in separate datapack files, and stored in
+separate channels — because a player can be famous for the wrong things, or quietly well-regarded and
+recognised by nobody, and one number cannot say both.
+
+The second theme is that a service repeated is worth less than the first. Wrongdoing is not: a second
+assault costs exactly what the first one did, structurally rather than by a caller remembering to check.
+
+| Mod | Version |
+|---|---|
+| Minecraft | `1.21.1` (metadata range `[1.21.1,1.21.2)`) |
+| NeoForge | `21.1.249+` (metadata range `[21.1.249,21.2)`) |
+| Java | `21` |
+| MCA Reborn | `7.7.x` (metadata range `[7.7,8)`) — built and verified against `7.7.36-beta.3+1.21.1` |
+| MCA: Quests | `1.1.0+` (optional, requires API version 2) |
+| MCA: Conversations | `2.0.0+` (optional, requires API version 2) |
+| MCA: Crime | `0.1.0+` (optional) |
+
+**Numbers that moved:** the network protocol goes `"5"` → `"6"`, because the snapshot reply now carries
+a profile subpayload and a request stamp; a client and server must run matching versions of this mod.
+The Forge line goes `"4"` → `"5"` for the same release — **the two channels are separate lineages and
+have never been wire-compatible, so the numbers are not a comparison.** The save format goes `2` → `3`,
+the same number and the same bytes as the Forge build, and a world still crosses between the two
+loaders at the same format number. `McaReputationApi.getApiVersion()` is unchanged at `2`: everything
+below is additive, including the whole `api.profile` surface, and the companions' NeoForge branches
+gate on `2`. Forge's API version is `1` for this same surface, for the reason the 0.5.0 entry gives —
+the `api.event` types here extend `net.neoforged.bus.api.Event`.
 
 ### Added
 

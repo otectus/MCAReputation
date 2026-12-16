@@ -7,6 +7,7 @@ import dev.otectus.mcareputation.api.CoreIncidentAuthorityRegistration;
 import dev.otectus.mcareputation.api.CoreIncidentKind;
 import dev.otectus.mcareputation.reputation.ReputationPolicy;
 
+import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -142,17 +143,22 @@ public final class CoreIncidentAuthorities {
         if (AUTHORITIES.isEmpty() || kind == null) {
             return false;
         }
-        return isClaimed(kind, McaReputationConfig.snapshot());
+        return isClaimed(kind, null, true);
     }
 
     /** The same question against an explicit policy, so a test never depends on a loaded spec. */
     static boolean isClaimed(CoreIncidentKind kind, ReputationPolicy policy) {
+        return isClaimed(kind, policy, false);
+    }
+
+    private static boolean isClaimed(CoreIncidentKind kind, @Nullable ReputationPolicy policy,
+                                     boolean liveConfig) {
         if (AUTHORITIES.isEmpty() || kind == null) {
             return false;
         }
         for (Registration registration : AUTHORITIES) {
             try {
-                if (claims(registration, kind, policy)) {
+                if (claims(registration, kind, policy, liveConfig)) {
                     return true;
                 }
             } catch (Throwable t) {
@@ -173,7 +179,7 @@ public final class CoreIncidentAuthorities {
         List<String> names = new ArrayList<>();
         for (Registration registration : AUTHORITIES) {
             try {
-                if (claims(registration, kind, policy)) {
+                if (claims(registration, kind, policy, false)) {
                     names.add(safeName(registration.authority()));
                 }
             } catch (Throwable t) {
@@ -184,40 +190,46 @@ public final class CoreIncidentAuthorities {
     }
 
     /**
-     * The effective claim for one registration: live, owning, able to deliver, and either declaring
-     * this kind outright or allowed it by the undeclared-authority policy.
+     * The effective claim for one registration: live, either declaring this kind outright or allowed
+     * it by the undeclared-authority policy, owning, and able to deliver.
      *
-     * <p>{@link CoreIncidentAuthority#canDeliver} is asked as well as {@code owns}, and it is the
-     * stronger of the two: a companion that owns a kind but cannot currently file it — its own
-     * integration disabled, its outbox unavailable — hands detection straight back rather than
-     * leaving the deed recorded by nobody (§16.3).
+     * <p>{@code declaredKinds()} is checked ahead of {@code owns} and {@link CoreIncidentAuthority#canDeliver}
+     * so an authority that declares only specific kinds is never queried for unrelated damage or death
+     * events. {@code canDeliver} is the stronger of the two live checks: a companion that owns a kind
+     * but cannot currently file it — its own integration disabled, its outbox unavailable — hands
+     * detection straight back rather than leaving the deed recorded by nobody (§16.3).
      *
-     * <p>The last clause is the point. An authority written against 0.3.0 answers {@code true} from
+     * <p>The undeclared clause is the point. An authority written against 0.3.0 answers {@code true} from
      * {@code owns} for kinds that did not exist when it was written, so honouring a blanket claim
      * takes rescue, cure, raid and PvP detection away from this mod and hands them to a companion
      * that has never heard of them - and nobody records those deeds at all.
      */
-    private static boolean claims(Registration registration, CoreIncidentKind kind, ReputationPolicy policy) {
+    private static boolean claims(Registration registration, CoreIncidentKind kind,
+                                  @Nullable ReputationPolicy policy, boolean liveConfig) {
         if (!registration.isActive() || kind == null) {
             return false;
         }
         CoreIncidentAuthority authority = registration.authority();
-        if (!authority.owns(kind) || !authority.canDeliver(kind)) {
-            return false;
-        }
         Optional<Set<CoreIncidentKind>> declared = authority.declaredKinds();
         if (declared != null && declared.isPresent()) {
             Set<CoreIncidentKind> kinds = declared.get();
-            return kinds != null && kinds.contains(kind);
+            if (kinds == null || !kinds.contains(kind)) {
+                return false;
+            }
+        } else if (!undeclaredAllows(kind, policy, liveConfig)) {
+            return false;
         }
-        return undeclaredAllows(kind, policy);
+        return authority.owns(kind) && authority.canDeliver(kind);
     }
 
     /** What an authority that declared nothing is still trusted with. */
-    private static boolean undeclaredAllows(CoreIncidentKind kind, ReputationPolicy policy) {
-        ReputationPolicy.UndeclaredAuthorityMode mode = policy == null
-                ? ReputationPolicy.DEFAULT_UNDECLARED_AUTHORITY_MODE
-                : policy.undeclaredAuthorityMode();
+    private static boolean undeclaredAllows(CoreIncidentKind kind, @Nullable ReputationPolicy policy,
+                                            boolean liveConfig) {
+        ReputationPolicy.UndeclaredAuthorityMode mode = liveConfig
+                ? McaReputationConfig.coreAuthorityUndeclaredKinds()
+                : (policy == null
+                        ? ReputationPolicy.DEFAULT_UNDECLARED_AUTHORITY_MODE
+                        : policy.undeclaredAuthorityMode());
         return switch (mode) {
             case TRUST_LEGACY -> true;
             case ASSAULT_KILL_ONLY -> LEGACY_KINDS.contains(kind);
@@ -270,7 +282,7 @@ public final class CoreIncidentAuthorities {
             }
             boolean claimed;
             try {
-                claimed = claims(registration, kind, policy);
+                claimed = claims(registration, kind, policy, false);
             } catch (Throwable t) {
                 claimed = false;
             }

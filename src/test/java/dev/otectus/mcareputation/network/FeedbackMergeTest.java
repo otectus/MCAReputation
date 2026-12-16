@@ -98,6 +98,45 @@ class FeedbackMergeTest {
         assertTrue(ReputationFeedback.pendingForTest(TestFixtures.PLAYER_A).isEmpty());
     }
 
+    @Test
+    void oppositeTierCrossingsInOneTickSettleToNetChange() {
+        ReputationFeedback.onChanged(changed(TestFixtures.OVERWORLD_3, 0, -30));
+        ReputationFeedback.onTierChanged(tierChanged(TestFixtures.OVERWORLD_3, "stranger", "wary",
+                4, 3, false));
+        ReputationFeedback.onChanged(changed(TestFixtures.OVERWORLD_3, -30, 5));
+        ReputationFeedback.onTierChanged(tierChanged(TestFixtures.OVERWORLD_3, "wary", "stranger",
+                3, 4, false));
+
+        ReputationNetwork.ChangeS2C packet = ReputationFeedback.toChangePacket(
+                Component.literal("Riverbend"),
+                ReputationFeedback.pendingForTest(TestFixtures.PLAYER_A).get(TestFixtures.OVERWORLD_3));
+        assertEquals(5, packet.delta());
+        assertFalse(packet.tierChanged(), "net tier returned to stranger; no tier transition should fire");
+        assertFalse(packet.downward());
+        assertEquals("stranger", tierKey(packet.tierName()));
+    }
+
+    @Test
+    void downwardThenUpwardToHigherTierReportsNetUpwardAndDedupesMilestones() {
+        ReputationFeedback.onChanged(changed(TestFixtures.OVERWORLD_3, 0, -30));
+        ReputationFeedback.onTierChanged(tierChanged(TestFixtures.OVERWORLD_3, "stranger", "wary",
+                4, 3, false));
+        ReputationFeedback.onChanged(changed(TestFixtures.OVERWORLD_3, -30, 30));
+        ReputationFeedback.onTierChanged(tierChanged(TestFixtures.OVERWORLD_3, "wary", "acquaintance",
+                3, 5, true));
+        ReputationFeedback.onTierChanged(tierChanged(TestFixtures.OVERWORLD_3, "stranger", "acquaintance",
+                4, 5, true));
+
+        ReputationFeedback.Pending pending =
+                ReputationFeedback.pendingForTest(TestFixtures.PLAYER_A).get(TestFixtures.OVERWORLD_3);
+        assertEquals(1, pending.milestoneTierIds.size(), "same milestone tier is toasted only once per tick");
+        ReputationNetwork.ChangeS2C packet = ReputationFeedback.toChangePacket(
+                Component.literal("Riverbend"), pending);
+        assertTrue(packet.tierChanged());
+        assertFalse(packet.downward(), "net move from stranger to acquaintance is upward");
+        assertEquals("acquaintance", tierKey(packet.tierName()));
+    }
+
     /** The builtin tier names are translatable components keyed {@code mcareputation.tier.<id>}. */
     private static String tierKey(Component tierName) {
         if (tierName.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t) {

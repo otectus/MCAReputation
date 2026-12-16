@@ -3,6 +3,7 @@ package dev.otectus.mcareputation.state;
 import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.api.ReceiptOutcome;
+import dev.otectus.mcareputation.api.StandingBaseline;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.credit.CreditDecision;
 import dev.otectus.mcareputation.incident.IncidentDefinition;
@@ -24,6 +25,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -72,7 +76,7 @@ public final class ReputationSavedData extends SavedData {
     public static final String DATA_NAME = McaReputation.MOD_ID;
 
     /** Bump only for a format change that {@link #migrateFormat} can carry forward. */
-    public static final int FORMAT_VERSION = 3;
+    public static final int FORMAT_VERSION = 4;
 
     /**
      * Players examined by one enrichment pass (§19.3). Small on purpose: the pass runs on the same
@@ -105,6 +109,7 @@ public final class ReputationSavedData extends SavedData {
      */
     private boolean readOnly;
     private CompoundTag retainedRaw;
+    private StandingOutbox standingOutbox = new StandingOutbox();
 
     public ReputationSavedData() {
     }
@@ -160,6 +165,10 @@ public final class ReputationSavedData extends SavedData {
         return !readOnly;
     }
 
+    public StandingOutbox standingOutbox() {
+        return standingOutbox;
+    }
+
     /**
      * The player's record for a path that is about to write, or empty when this store may not be
      * written. Creates nothing on a read-only store, so a refused operation leaves no trace of having
@@ -191,6 +200,13 @@ public final class ReputationSavedData extends SavedData {
 
     public Collection<PlayerReputationRecord> players() {
         return Collections.unmodifiableCollection(players.values());
+    }
+
+    /** Pure export for explicit migration previews; performs no reconciliation or record creation. */
+    public List<StandingBaseline> standingBaselines() {
+        return players.values().stream().flatMap(player -> player.communities().stream().map(community ->
+                new StandingBaseline(player.playerId(), community.key(), community.score(),
+                        community.revision()))).toList();
     }
 
     public Set<UUID> playerIds() {
@@ -297,6 +313,10 @@ public final class ReputationSavedData extends SavedData {
 
     /** The provider-neutral serializer. Byte-for-byte what the Forge 1.20.1 build wrote. */
     CompoundTag savePayload(CompoundTag tag) {
+        return savePayload(tag, standingOutbox.snapshotForSave(McaReputationConfig.standingJournalMaxEntries()));
+    }
+
+    private CompoundTag savePayload(CompoundTag tag, StandingOutbox.Snapshot outboxSnapshot) {
         if (readOnly && retainedRaw != null) {
             // Verbatim, key for key: the one safe thing to do with a file from the future is to hand
             // it back exactly as it arrived.
@@ -327,7 +347,36 @@ public final class ReputationSavedData extends SavedData {
         if (!migration.isEmpty()) {
             tag.put("profileMigration", migration);
         }
+        tag.put("standingOutbox", standingOutbox.save(outboxSnapshot));
         return tag;
+    }
+
+    /**
+     * The 1.21.1 file save, replaced rather than inherited: NeoForge's own {@code SavedData.save} hands
+     * the write to an IO worker and marks the data clean before it has happened, logging a failure
+     * instead of reporting it. The standing journal cannot be published on that footing — a consumer
+     * may only see, and acknowledge, entries that are already on disk — so this store writes itself
+     * synchronously through {@link DurableDataWriter} and advances the journal only once the write has
+     * returned. The same rule, in the same order, as the Forge build's {@code save(File)}.
+     */
+    @Override
+    public void save(File file, HolderLookup.Provider registries) {
+        saveDurably(file.toPath());
+    }
+
+    /** The provider-neutral durable save, and what the tests drive. */
+    void saveDurably(Path file) {
+        if (!isDirty()) return;
+        StandingOutbox.Snapshot snapshot = standingOutbox.snapshotForSave(
+                McaReputationConfig.standingJournalMaxEntries());
+        try {
+            DurableDataWriter.write(file, savePayload(new CompoundTag(), snapshot));
+            standingOutbox.markDurable(snapshot);
+            setDirty(false);
+        } catch (IOException exception) {
+            McaReputation.LOGGER.error("[MCA: Reputation] could not durably save data {}", file, exception);
+            setDirty(true);
+        }
     }
 
     /** The 1.21.1 adapter. The provider is unused: this schema needs no registry context. */
@@ -385,6 +434,9 @@ public final class ReputationSavedData extends SavedData {
             }
         }
         data.profileMigration = ProfileMigrationState.load(tag.getCompound("profileMigration"));
+        if (tag.contains("standingOutbox", Tag.TAG_COMPOUND)) {
+            data.standingOutbox = StandingOutbox.load(tag.getCompound("standingOutbox"));
+        }
         data.migrateFormat();
         if (skipped > 0) {
             McaReputation.LOGGER.warn("[MCA: Reputation] loaded {} player record(s), skipped {} malformed entr(ies)",
@@ -415,6 +467,8 @@ public final class ReputationSavedData extends SavedData {
         if (loadedVersion < 3) {
             migrateV2ToV3();
         }
+        // v4 adds an empty durable standing journal. Existing score history is imported explicitly,
+        // never fabricated into live change envelopes.
         loadedVersion = FORMAT_VERSION;
         setDirty();
     }

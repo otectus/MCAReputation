@@ -24,11 +24,33 @@ public final class McaReputation {
     /** MCA: Conversations' mod id, used only for optional-presence checks. */
     public static final String CONVERSATIONS_MOD_ID = "mcaconversations";
 
-    /** MCA: Crime's mod id, used only for optional-presence checks and integration gating. */
+    /** MCA: Crime's mod id, the namespace its civic writes are attributed to. */
     public static final String CRIME_MOD_ID = "mcacrime";
 
-    /** Ultima Kingdoms' mod id, the namespace its faction-sync effects are attributed to. */
-    public static final String ULTIMA_KINGDOMS_MOD_ID = "ultima_kingdoms";
+    /** MCA: Kingdoms' mod id, the namespace its faction-sync effects are attributed to. */
+    public static final String KINGDOMS_MOD_ID = "mcakingdoms";
+
+    /** MCA: Corpses' mod id, the namespace its corpse/revival incidents are attributed to. */
+    public static final String CORPSES_MOD_ID = "mcacorpses";
+
+    /** MCA: Mob Compatibility's mod id, for character/proxy compatibility. */
+    public static final String MOB_COMPAT_MOD_ID = "mcamobcompat";
+
+    /** Runic Skills' mod id, an optional consumer of local standing and resolution helpers. */
+    public static final String RUNIC_SKILLS_MOD_ID = "runicskills";
+
+    /**
+     * The id the same mod used as Ultima Kingdoms, before its 0.1.1 rename. Writes under it are gated by
+     * the same switch for one release, so a pack still shipping the old jar keeps working.
+     */
+    public static final String LEGACY_KINGDOMS_MOD_ID = "ultima_kingdoms";
+
+    /**
+     * Townstead's mod id: the namespace its deeds are filed under ({@code townstead:deeds}) and the one
+     * {@code enableTownsteadIntegration} gates. Third-party; nothing here compiles against it outside
+     * {@code compat/townstead/v1}.
+     */
+    public static final String TOWNSTEAD_MOD_ID = "townstead";
 
     /** MCA Reborn's mod id. */
     public static final String MCA_MOD_ID = "mca";

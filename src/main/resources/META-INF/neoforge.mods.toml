@@ -72,11 +72,51 @@ description='''${mod_description}'''
     ordering="BEFORE"
     side="BOTH"
 
-# Ultima Kingdoms - an OPTIONAL consumer of the API, ordered BEFORE like the other companions so the
+# MCA: Kingdoms - an OPTIONAL consumer of the API, ordered BEFORE like the other companions so the
 # API exists when its bridge handshakes at common setup. Lower bound only: every consumer probes the
 # API and degrades on drift (family policy).
 [[dependencies.${mod_id}]]
+    modId="mcakingdoms"
+    type="optional"
+    versionRange="[0,)"
+    ordering="BEFORE"
+    side="BOTH"
+# The same mod under its loader id before its 0.1.1 rename (Ultima Kingdoms), kept for one release.
+[[dependencies.${mod_id}]]
     modId="ultima_kingdoms"
+    type="optional"
+    versionRange="[0,)"
+    ordering="BEFORE"
+    side="BOTH"
+
+# Townstead - an OPTIONAL third-party companion. It consumes this mod (its deeds, its Chronicles bridge,
+# its political standing read this API by name), so it orders BEFORE like the companions above; this mod
+# reads Townstead only after a server has started. The range is the family's deliberate Townstead
+# exception (townstead_version_range in gradle.properties); the adapter probes api.v1 and degrades, so a
+# Townstead in range without api.v1 (0.7.x) runs with the adapter inactive.
+[[dependencies.${mod_id}]]
+    modId="townstead"
+    type="optional"
+    versionRange="${townstead_version_range}"
+    ordering="BEFORE"
+    side="BOTH"
+
+# Runecraft RPG companions — OPTIONAL. None of these are required or referenced directly at compile
+# time; ordering BEFORE ensures Reputation's API and registries are ready when their bridges load.
+[[dependencies.${mod_id}]]
+    modId="mcacorpses"
+    type="optional"
+    versionRange="[0,)"
+    ordering="BEFORE"
+    side="BOTH"
+[[dependencies.${mod_id}]]
+    modId="mcamobcompat"
+    type="optional"
+    versionRange="[0,)"
+    ordering="BEFORE"
+    side="BOTH"
+[[dependencies.${mod_id}]]
+    modId="runicskills"
     type="optional"
     versionRange="[0,)"
     ordering="BEFORE"

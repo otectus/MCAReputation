@@ -145,10 +145,31 @@ class NeoForgeMetadataTest {
     @Test
     void everyCompanionIsOptional() throws IOException {
         CommentedConfig metadata = metadata();
-        for (String companion : List.of("mcaquests", "mcaconversations", "mcacrime")) {
-            assertEquals("optional", dependency(metadata, companion).get("type"),
+        for (String companion : List.of("mcaquests", "mcaconversations", "mcacrime",
+                "mcakingdoms", "ultima_kingdoms", "townstead",
+                "mcacorpses", "mcamobcompat", "runicskills")) {
+            Config entry = dependency(metadata, companion);
+            assertEquals("optional", entry.get("type"),
                     companion + " must never become a hard dependency");
+            assertEquals("BEFORE", entry.get("ordering"),
+                    companion + " must stay ordered BEFORE");
         }
+    }
+
+    /**
+     * Townstead (0.6.2) consumes this mod, so it is an optional companion ordered BEFORE, never AFTER: if
+     * Townstead ever declares this mod AFTER on its side the pair still forms no cycle. The range is the
+     * family's Townstead exception, expanded from gradle.properties rather than written twice. The same
+     * entry as the Forge branch's mods.toml, in NeoForge's spelling ({@code ForgeTreeParityTest}).
+     */
+    @Test
+    void townsteadIsAnOptionalConsumerWithTheFamilyRange() throws IOException {
+        Config townstead = dependency(metadata(), "townstead");
+        assertEquals("optional", townstead.get("type"), "Townstead must never become a hard dependency");
+        assertEquals("BEFORE", townstead.get("ordering"), "Townstead consumes this mod; order it BEFORE");
+        assertEquals("BOTH", townstead.get("side"));
+        assertEquals(gradleProperties().getProperty("townstead_version_range"), townstead.<String>get("versionRange"),
+                "the declared Townstead range must be townstead_version_range, not a second copy of it");
     }
 
     /**

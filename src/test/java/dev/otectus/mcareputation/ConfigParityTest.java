@@ -74,7 +74,11 @@ class ConfigParityTest {
             "integration.enableQuestsIntegration",
             "integration.enableConversationsIntegration",
             "integration.enableCrimeIntegration",
+            "integration.enableCorpsesIntegration",
+            "integration.enableKingdomsIntegration",
             "integration.enableUltimaKingdomsIntegration",
+            "integration.enableTownsteadIntegration",
+            "integration.standingJournalMaxEntries",
             "integration.coreAuthorityUndeclaredKinds",
             "integration.mirrorQuestsFallbackState",
             "integration.migrateLegacyQuestsData");
@@ -82,6 +86,7 @@ class ConfigParityTest {
     /** Every path in the client spec. Same contract, same reason. */
     private static final List<String> CLIENT_KEYS = List.of(
             "display.showReputationButton",
+            "display.reputationButtonCorner",
             "display.showChangeActionBar",
             "display.showTierToasts",
             "display.showNegativeTierMessages",
@@ -195,6 +200,29 @@ class ConfigParityTest {
                         .ASSAULT_KILL_ONLY,
                 McaReputationConfig.coreAuthorityUndeclaredKinds(),
                 "an authority that does not declare its kinds is trusted only for the two legacy kinds");
+    }
+
+    /**
+     * Every companion switch defaults on, in the spec and through its accessor before the spec loads, the
+     * Townstead one (0.6.2) included: a server upgrading to a release that adds a switch must not find an
+     * integration it was using switched off. The Forge branch's defaults are the same
+     * ({@code ForgeTreeParityTest} compares the Townstead block line for line).
+     */
+    @Test
+    void everyIntegrationSwitchDefaultsOn() {
+        McaReputationConfig.Common common = McaReputationConfig.COMMON;
+        for (ModConfigSpec.BooleanValue value : List.of(common.enableQuestsIntegration,
+                common.enableConversationsIntegration, common.enableCrimeIntegration,
+                common.enableCorpsesIntegration, common.enableKingdomsIntegration,
+                common.enableUltimaKingdomsIntegration, common.enableTownsteadIntegration)) {
+            assertEquals(Boolean.TRUE, value.getDefault(), () -> String.join(".", value.getPath()) + " defaults off");
+        }
+        assertTrue(McaReputationConfig.questsIntegrationEnabled());
+        assertTrue(McaReputationConfig.conversationsIntegrationEnabled());
+        assertTrue(McaReputationConfig.crimeIntegrationEnabled());
+        assertTrue(McaReputationConfig.corpsesIntegrationEnabled());
+        assertTrue(McaReputationConfig.kingdomsIntegrationEnabled());
+        assertTrue(McaReputationConfig.townsteadIntegrationEnabled());
     }
 
     /** The two file names are part of the upgrade contract: an existing TOML must still be found. */

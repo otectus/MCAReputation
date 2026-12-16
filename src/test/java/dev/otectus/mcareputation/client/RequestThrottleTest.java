@@ -77,6 +77,17 @@ class RequestThrottleTest {
     }
 
     @Test
+    void unsolicitedSnapshotClearsAwaitingAndParkedRequest() {
+        RequestThrottle throttle = new RequestThrottle(10, 60);
+        throttle.offer(ANY, 100L);
+        throttle.offer(HOME, 102L);
+
+        throttle.onUnsolicitedSnapshot();
+        assertFalse(throttle.awaiting(103L));
+        assertTrue(throttle.due(110L).isEmpty(), "a parked poll must not overwrite a server-pushed screen");
+    }
+
+    @Test
     void resetForgetsEverything() {
         RequestThrottle throttle = new RequestThrottle(10, 60);
         throttle.offer(ANY, 100L);

@@ -10,7 +10,9 @@ import dev.otectus.mcareputation.api.ReceiptView;
 import dev.otectus.mcareputation.api.ReputationIncidentView;
 import dev.otectus.mcareputation.api.ReputationRequest;
 import dev.otectus.mcareputation.api.ReputationResult;
+import dev.otectus.mcareputation.api.ReputationSnapshot;
 import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.incident.IncidentStatus;
 import dev.otectus.mcareputation.state.ReputationSavedData;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,7 +20,9 @@ import net.neoforged.bus.api.Event;
 
 import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -40,6 +44,7 @@ import java.util.function.Consumer;
 public final class TestDeliverySeam implements ServiceContext {
 
     private final List<Event> posted = new ArrayList<>();
+    private final Map<CommunityKey, CommunityMetadata> liveMetadata = new HashMap<>();
 
     private ReputationSavedData data = ReputationSavedData.createForTest();
     private ReputationPolicy policy;
@@ -94,6 +99,26 @@ public final class TestDeliverySeam implements ServiceContext {
     @Override
     public ReputationPolicy policy() {
         return policy != null ? policy : ServiceContext.super.policy();
+    }
+
+    @Override
+    public CommunityMetadata resolveMetadata(CommunityKey community, long gameTime) {
+        return liveMetadata.getOrDefault(community, CommunityMetadata.EMPTY);
+    }
+
+    public TestDeliverySeam liveVillage(CommunityKey key, String name, long seen) {
+        liveMetadata.put(key, new CommunityMetadata(name, Optional.empty(), seen));
+        return this;
+    }
+
+    public TestDeliverySeam liveMetadata(CommunityKey key, CommunityMetadata metadata) {
+        liveMetadata.put(key, metadata);
+        return this;
+    }
+
+    public TestDeliverySeam clearLiveVillages() {
+        liveMetadata.clear();
+        return this;
     }
 
     // --- test controls ------------------------------------------------------
@@ -239,5 +264,29 @@ public final class TestDeliverySeam implements ServiceContext {
     public Optional<GossipStory> gossipStory(UUID player, CommunityKey community, UUID villager,
                                              boolean resident) {
         return ReputationService.gossipStoryWith(this, player, community, villager, resident, gameTime);
+    }
+
+    public ReputationResult setScore(UUID player, CommunityKey community, int targetScore,
+                                     net.minecraft.resources.ResourceLocation source) {
+        return ReputationService.adjustBaseline(this, player, community, targetScore, true, source,
+                gameTime);
+    }
+
+    public ReputationResult addScore(UUID player, CommunityKey community, int delta,
+                                     net.minecraft.resources.ResourceLocation source) {
+        return ReputationService.adjustBaseline(this, player, community, delta, false, source,
+                gameTime);
+    }
+
+    public Optional<ReputationSnapshot> snapshot(UUID player, CommunityKey community) {
+        return ReputationService.snapshotWith(this, player, community, gameTime);
+    }
+
+    public List<ReputationSnapshot> knownCommunities(UUID player) {
+        return ReputationService.knownCommunitiesWith(this, player, gameTime);
+    }
+
+    public CommunityMetadata communityMetadata(@Nullable UUID player, CommunityKey community) {
+        return ReputationService.communityMetadataWith(this, player, community, gameTime);
     }
 }

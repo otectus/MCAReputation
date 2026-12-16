@@ -348,6 +348,9 @@ public final class PlayerReputationRecord {
                                                                     Optional<String> subjectKey,
                                                                     boolean subjectRequired,
                                                                     long acceptanceTime) {
+        if (communities.isEmpty()) {
+            return CreditWindowTrackers.firstWindow(subjectKey, subjectRequired);
+        }
         long groupOrdinal = 0L;
         long subjectOrdinal = 0L;
         boolean sawSubject = false;

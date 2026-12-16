@@ -4,11 +4,13 @@ import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.TestFixtures;
 import dev.otectus.mcareputation.api.ChangeCause;
 import dev.otectus.mcareputation.api.ImportResult;
+import dev.otectus.mcareputation.api.IncidentQuery;
 import dev.otectus.mcareputation.api.LegacyImportRequest;
 import dev.otectus.mcareputation.api.ReputationMirror;
 import dev.otectus.mcareputation.api.ReputationRequest;
 import dev.otectus.mcareputation.api.ReputationResult;
 import dev.otectus.mcareputation.api.ResolutionResult;
+import dev.otectus.mcareputation.api.SpeakerContext;
 import dev.otectus.mcareputation.api.event.ReputationChangedEvent;
 import dev.otectus.mcareputation.api.event.ReputationIncidentCreatedEvent;
 import dev.otectus.mcareputation.api.event.ReputationIncidentResolvedEvent;
@@ -39,6 +41,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The transaction itself (spec §18), run for real against an in-memory store through the
@@ -487,6 +490,113 @@ class ReputationServiceTest {
 
         assertFalse(weaker.applied());
         assertEquals(ResolutionResult.Reason.NOT_STRONGER, weaker.reason());
+    }
+
+    @Test
+    void resolveAndResolveBySelectorRefuseNullContextAndNullRequiredArgumentsBeforeTouchingServerThread() {
+        ServiceContext forbidden = new ServiceContext() {
+            @Override
+            public boolean isServerThread() {
+                fail("must not inspect server thread when required arguments are null");
+                return false;
+            }
+
+            @Override
+            public net.minecraft.server.level.ServerPlayer onlinePlayer(UUID playerId) {
+                return null;
+            }
+
+            @Override
+            public void post(net.neoforged.bus.api.Event event) {
+            }
+
+            @Override
+            public dev.otectus.mcareputation.state.ReputationSavedData data() {
+                fail("must not touch saved data when required arguments are null");
+                return null;
+            }
+
+            @Override
+            public long now() {
+                return 0L;
+            }
+        };
+        UUID incidentId = UUID.randomUUID();
+        IncidentQuery selector = IncidentQuery.builder().newestOnly(true).build();
+        SpeakerContext speaker = SpeakerContext.of(TestFixtures.VILLAGER_1, true);
+
+        // Null ServiceContext
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveWith(null, TestFixtures.PLAYER_A, HOME, incidentId,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(null, TestFixtures.PLAYER_A, HOME, selector,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(null, TestFixtures.PLAYER_A, HOME, selector, speaker,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+
+        // Null required arguments against non-null ServiceContext must return INVALID before isServerThread()
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveWith(forbidden, null, HOME, incidentId,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveWith(forbidden, TestFixtures.PLAYER_A, null, incidentId,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveWith(forbidden, TestFixtures.PLAYER_A, HOME, null,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveWith(forbidden, TestFixtures.PLAYER_A, HOME, incidentId,
+                        null, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveWith(forbidden, TestFixtures.PLAYER_A, HOME, incidentId,
+                        IncidentStatus.ATONED, null, 10L).reason());
+
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, null, HOME, selector,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, TestFixtures.PLAYER_A, null, selector,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, TestFixtures.PLAYER_A, HOME, selector,
+                        null, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, TestFixtures.PLAYER_A, HOME, selector,
+                        IncidentStatus.ATONED, null, 10L).reason());
+
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, null, HOME, selector, speaker,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, TestFixtures.PLAYER_A, null, selector, speaker,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, TestFixtures.PLAYER_A, HOME, selector, speaker,
+                        null, TestFixtures.SOURCE, 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBySelectorWith(forbidden, TestFixtures.PLAYER_A, HOME, selector, speaker,
+                        IncidentStatus.ATONED, null, 10L).reason());
+
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBoundWith(null, TestFixtures.PLAYER_A, HOME, incidentId,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, "op-1", 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBoundWith(forbidden, null, HOME, incidentId,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, "op-1", 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBoundWith(forbidden, TestFixtures.PLAYER_A, null, incidentId,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, "op-1", 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBoundWith(forbidden, TestFixtures.PLAYER_A, HOME, null,
+                        IncidentStatus.ATONED, TestFixtures.SOURCE, "op-1", 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBoundWith(forbidden, TestFixtures.PLAYER_A, HOME, incidentId,
+                        null, TestFixtures.SOURCE, "op-1", 10L).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                ReputationService.resolveBoundWith(forbidden, TestFixtures.PLAYER_A, HOME, incidentId,
+                        IncidentStatus.ATONED, null, "op-1", 10L).reason());
     }
 
     // ------------------------------------------------------------------

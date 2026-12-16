@@ -64,10 +64,10 @@ information. The same test also loads the file and asserts the v2 to v3 migratio
 
 ## `mcareputation-format-3-1.20.1.nbt`
 
-The current golden file, asserted byte for byte by `GoldenSavedDataTest`. It was **copied
-byte-for-byte from the Forge branch**, not written here: that is the whole point, and the reason it
-is stored **uncompressed**. `GoldenSavedDataCompatibilityTest.theForgeFormatThreeFixtureIsTheFileForgeWrote`
-is the crossing check on this branch.
+The format-3 golden file. It was **copied byte-for-byte from the Forge branch**, not written here:
+that is the whole point, and the reason it is stored **uncompressed**.
+`GoldenSavedDataCompatibilityTest.theForgeFormatThreeFixtureIsTheFileForgeWrote` pins it, and since
+format 4 the tests assert that it upgrades without moving a byte of its payload.
 
 | | |
 |---|---|
@@ -105,3 +105,29 @@ ever rewrites the **newest** file:
 On this branch, regenerating the format-3 file would destroy the evidence that the two loaders agree.
 The only legitimate reason to run it here is to inspect what this build *would* write; compare that
 against the checked-in file rather than replacing it.
+
+## `mcareputation-format-4-1.20.1.nbt`
+
+The current golden file, asserted byte for byte by `GoldenSavedDataTest`
+(`theCurrentSerializerReproducesTheFormatFourFixtureByteForByte`, with only the journal's random epoch
+copied across). **Copied byte-for-byte from the Forge branch** on 2026-09-30, when this branch took
+the standing journal; `GoldenSavedDataCompatibilityTest.theForgeFormatFourFixtureIsTheFileForgeWrote`
+pins it and `reSavingTheForgeFormatFourFileIsAFixedPoint` re-saves it unchanged.
+
+| | |
+|---|---|
+| Produced by | `/home/otectus/Projects/MCAReputation`, the **Forge 1.20.1** build of MCA: Reputation 0.6.1 |
+| Committed | 2026-09-28 (`c249a82`) |
+| Producing code | `GoldenSavedDataTest.profiledLedger().save(new CompoundTag())` |
+| Encoding | **uncompressed** NBT (`NbtIo.write`) |
+| Size | 5395 bytes |
+| SHA-256 | `f09beea86e18b1722ad6a1f4d83d4fd964d6e893deabda6453c971fe20a56fc9` |
+| `version` | `4` |
+
+### What it adds over format 3
+
+The same profiled ledger, plus a `standingOutbox` compound: the journal's `Epoch`, `NextSequence`,
+`TrimmedThrough`, and empty `Entries` and `Consumers` lists. That is what a world gains on its first
+load at format 4 — an empty journal, never a replay of existing scores.
+
+As with format 3, regenerating it on this branch would destroy the evidence that the two loaders agree.

@@ -56,7 +56,9 @@ class NeoForgePortLintTest {
      */
     private static final java.util.Set<String> LINT_FILES = java.util.Set.of(
             "NeoForgePortLintTest.java",
-            "OptionalClassloadTest.java");
+            "OptionalClassloadTest.java",
+            // Lists the Forge spellings it translates when comparing the Townstead work with the Forge tree.
+            "ForgeTreeParityTest.java");
 
     private static String stripComments(String source) {
         return source.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)//.*$", "");

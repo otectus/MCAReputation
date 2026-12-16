@@ -6,8 +6,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -93,6 +95,12 @@ public final class McaCompat {
         }
     }
 
+    /** Scoreboard tag placed by MCA: Mob Compatibility on a hostile raider's hidden MCA person. */
+    public static final String MOB_COMPAT_HOSTILE_TAG = McaReputation.MOB_COMPAT_MOD_ID + "_hostile";
+
+    /** Persistent-data UUID key placed by MCA: Mob Compatibility on a bridged guard/recruit body. */
+    public static final String MOB_COMPAT_PROXY_KEY = McaReputation.MOB_COMPAT_MOD_ID + ":proxy";
+
     /** True for a living MCA villager — the only thing that can witness or be a victim. */
     public static boolean isLivingMcaVillager(Entity entity) {
         if (entity == null || !live()) {
@@ -108,6 +116,57 @@ public final class McaCompat {
         } catch (Throwable t) {
             fail("isLivingMcaVillager", t);
             return false;
+        }
+    }
+
+    /** Pure check for whether scoreboard tags mark a hostile character's hidden person. */
+    public static boolean hasHostileTag(@Nullable Collection<String> tags) {
+        return tags != null && tags.contains(MOB_COMPAT_HOSTILE_TAG);
+    }
+
+    /** True when this entity is marked by MCA: Mob Compatibility as a hostile character's person. */
+    public static boolean isHostileMobCompatPerson(@Nullable Entity entity) {
+        return entity != null && hasHostileTag(entity.getTags());
+    }
+
+    /** True for an MCA villager belonging to village society (excluding hostile raider proxies). */
+    public static boolean isSocialMcaVillager(@Nullable Entity entity) {
+        return isMcaVillager(entity) && !isHostileMobCompatPerson(entity);
+    }
+
+    /** True for a living MCA villager excluding hostile raider proxies. */
+    public static boolean isLivingSocialMcaVillager(@Nullable Entity entity) {
+        return isLivingMcaVillager(entity) && !isHostileMobCompatPerson(entity);
+    }
+
+    /**
+     * Resolves a living social MCA villager from either the villager itself or a bridged entity
+     * linked via {@link #MOB_COMPAT_PROXY_KEY}.
+     */
+    public static Optional<LivingEntity> resolveSocialMcaVillager(@Nullable ServerLevel level,
+                                                                  @Nullable Entity candidate) {
+        if (candidate == null) {
+            return Optional.empty();
+        }
+        if (candidate instanceof LivingEntity living && isLivingSocialMcaVillager(living)) {
+            return Optional.of(living);
+        }
+        if (level == null || !live()) {
+            return Optional.empty();
+        }
+        try {
+            if (!candidate.getPersistentData().hasUUID(MOB_COMPAT_PROXY_KEY)) {
+                return Optional.empty();
+            }
+            UUID proxyId = candidate.getPersistentData().getUUID(MOB_COMPAT_PROXY_KEY);
+            Entity proxy = level.getEntity(proxyId);
+            if (proxy instanceof LivingEntity livingProxy && isLivingSocialMcaVillager(livingProxy)) {
+                return Optional.of(livingProxy);
+            }
+            return Optional.empty();
+        } catch (Throwable t) {
+            fail("resolveSocialMcaVillager", t);
+            return Optional.empty();
         }
     }
 
@@ -295,7 +354,9 @@ public final class McaCompat {
             return Optional.empty();
         }
         try {
-            return McaReflect.villageName(level, villageId);
+            return McaReflect.villageName(level, villageId)
+                    .map(String::strip)
+                    .filter(name -> !name.isEmpty());
         } catch (LinkageError e) {
             linkageFailure("villageName", e);
             return Optional.empty();

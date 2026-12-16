@@ -1,0 +1,91 @@
+{
+  "project_slug": "mca-reputation",
+  "project_title": "MCA: Reputation",
+  "mod_id": "mcareputation",
+  "publish_to_site": true,
+  "versions": ["1.20.1", "1.21.1", "26.2"],
+  "loaders": ["Forge", "NeoForge", "Fabric"],
+  "guides": [
+    {
+      "file": "GETTING_STARTED.md",
+      "slug": "mca-reputation-getting-started",
+      "title": "MCA: Reputation: Getting Started",
+      "nav_title": "Getting Started",
+      "section": "players",
+      "order": 1,
+      "summary": "Installing MCA: Reputation on Forge, NeoForge, or Fabric, Standing screen controls, optional suite companions, and a first 10 minutes walkthrough."
+    },
+    {
+      "file": "STANDING_AND_DEEDS.md",
+      "slug": "mca-reputation-standing-and-deeds",
+      "title": "MCA: Reputation: Standing, Tiers, and Deeds",
+      "nav_title": "Standing & Deeds",
+      "section": "players",
+      "order": 2,
+      "summary": "Village reputation tiers, titles, automatic deeds, witnesses and deterministic rumour spread, amends, decay, and MCA: Kingdoms standing sync."
+    },
+    {
+      "file": "PROFILES_AND_OPINIONS.md",
+      "slug": "mca-reputation-profiles-and-opinions",
+      "title": "MCA: Reputation: Public Profiles and Opinions",
+      "nav_title": "Profiles & Opinions",
+      "section": "players",
+      "order": 3,
+      "summary": "Recognition ladders, seven social facets, repeat-credit anti-grind schedules, per-villager opinion weighting, MCA personality traits, and family rules."
+    },
+    {
+      "file": "COMPATIBILITY.md",
+      "slug": "mca-reputation-compatibility",
+      "title": "MCA: Reputation: Compatibility, Suite Bridges, and Ports",
+      "nav_title": "Compatibility & Ports",
+      "section": "pack-makers",
+      "order": 4,
+      "summary": "MCA Reborn multi-root binding, Quests, Conversations, Crime, Kingdoms, Corpses, Mob Compatibility, Runic Skills, and Townstead 0.8 integration plus 1.21.1 NeoForge and 26.2 Fabric port notes."
+    },
+    {
+      "file": "COMMANDS.md",
+      "slug": "mca-reputation-commands",
+      "title": "MCA: Reputation: Commands",
+      "nav_title": "Commands",
+      "section": "pack-makers",
+      "order": 5,
+      "summary": "Complete /mcareputation (/mcarep) reference covering player queries, score/incident/title administration, migration, journal consumers, and debug tools."
+    },
+    {
+      "file": "CONFIGURATION.md",
+      "slug": "mca-reputation-configuration",
+      "title": "MCA: Reputation: Configuration",
+      "nav_title": "Configuration",
+      "section": "pack-makers",
+      "order": 6,
+      "summary": "Complete reference for every option, default, and range in mcareputation-common.toml and mcareputation-client.toml plus practical server presets."
+    },
+    {
+      "file": "PACK_AUTHORS.md",
+      "slug": "mca-reputation-pack-authors",
+      "title": "MCA: Reputation: Pack Authors, Migration, and API",
+      "nav_title": "Pack Authors & API",
+      "section": "pack-makers",
+      "order": 7,
+      "summary": "Datapack schemas with inline JSON examples for incidents, tiers, titles, profiles, loot conditions, advancement triggers, save migration, and Java API."
+    },
+    {
+      "file": "FAQ.md",
+      "slug": "mca-reputation-faq",
+      "title": "MCA: Reputation: FAQ and Troubleshooting",
+      "nav_title": "FAQ & Troubleshooting",
+      "section": "players",
+      "order": 8,
+      "summary": "Answers to common questions on unwitnessed deeds, repeat credit, Standing button placement, capacity limits, multi-port differences, and bug reports."
+    },
+    {
+      "file": "TOWNSTEAD.md",
+      "slug": "mca-reputation-townstead",
+      "title": "MCA: Reputation: Townstead Integration & Diagnostics",
+      "nav_title": "Townstead Integration",
+      "section": "pack-makers",
+      "order": 9,
+      "summary": "Townstead 0.8.x integration contract: ownership boundaries, deed presentation, political standing, rebirth policy, and /mcarep debug townstead."
+    }
+  ]
+}

@@ -1,9 +1,8 @@
 # MCA: Reputation — configuration
 
-> **Largely unchanged by the Minecraft 1.21.1 / NeoForge port.** Both filenames and the same keys,
-> defaults and ranges the Forge 1.20.1 build used carry over, so an existing server's or client's TOML
-> keeps working untouched, plus the NeoForge-only `integration.enableCrimeIntegration` — there is
-> nothing else to edit or migrate. `ConfigParityTest` pins both key sets and both filenames on every
+> **Unchanged by the Minecraft 1.21.1 / NeoForge port.** Both filenames and every key, default and
+> range of the Forge 1.20.1 build of the same version carry over, so an existing server's or client's
+> TOML keeps working untouched — there is nothing to edit or migrate. `ConfigParityTest` pins both key sets and both filenames on every
 > build, so a key that ever moves fails CI rather than silently resetting somebody's setting.
 
 Two files, written on first run:
@@ -123,9 +122,13 @@ Each of these is a no-op when the mod in question is absent.
 | Option | Default | What it does |
 |---|---|---|
 | `enableQuestsIntegration` | `true` | Accept writes from MCA: Quests. With this off, quest- and project-sourced deeds and resolutions are refused as `DISABLED`; Quests' reads (scores, tiers, titles) still answer, so its UI stays truthful. |
-| `enableUltimaKingdomsIntegration` | `true` | Accept faction-synchronisation effects from Ultima Kingdoms (source namespace `ultima_kingdoms`). With this off its `deliverStandingEffect` writes are refused as `DISABLED`; its reads and its standing-journal consumer still work. |
+| `enableKingdomsIntegration` | `true` | Accept faction-synchronisation effects from MCA: Kingdoms (source namespace `mcakingdoms`, or `ultima_kingdoms` from before its 0.1.1 rename, when it was Ultima Kingdoms). With this off its `deliverStandingEffect` writes are refused as `DISABLED`; its reads and its standing-journal consumer still work. MCA: Kingdoms has no NeoForge build yet, so on this branch the switch is parity, not a live integration. |
+| `enableUltimaKingdomsIntegration` | `true` | Deprecated: the switch's name before MCA: Kingdoms was renamed. Still honoured for one release: if either this or `enableKingdomsIntegration` is `false`, Kingdoms' writes are refused. Set `enableKingdomsIntegration` instead. |
+| `enableTownsteadIntegration` | `true` | Accept deeds and resolutions Townstead files under its own namespace (`townstead:*`; in Townstead 0.8.0 its building, upgrade and spirit-milestone deeds). With this off they are refused as `DISABLED` and nothing is queued, so switching it back on pays nothing out for the time it was off; standing already earned is kept and no other companion is affected. Townstead's own deed listener keeps running and keeps being refused: its deed points, Chronicles and political standing are switched in Townstead's config. `/mcareputation debug townstead` counts what this switch suppressed (docs/TOWNSTEAD.md). Townstead 0.8.0 has no published NeoForge build yet, so on this branch the published 0.7.6, which files no deeds here, is what a server can run today. |
+| `standingJournalMaxEntries` | `4096` | The most standing-journal entries a save keeps for companion consumers (256 to 1,048,576). Entries every consumer has acknowledged are trimmed regardless; this bounds the rest when a consumer stalls or its mod is removed. A consumer further behind than this lapses: its next poll reports `GAP` and it resumes from the oldest entry kept (API.md, "Standing journal"). `/mcareputation standing consumers` lists the cursors; `... forget <id>` drops one. |
 | `enableConversationsIntegration` | `true` | Serve MCA: Conversations. With this off, the check bias and villager opinion bias read `0` and dialogue-sourced deeds are refused as `DISABLED`. It **no longer** gates the generic standing predicate: the `mcareputation:standing` loot condition and Reputation's own condition read the same effective standing whether this is on or off, because a dialogue mod's switch has no business disabling a loot table. |
-| `enableCrimeIntegration` | `true` | NeoForge-only. Accept incidents and resolutions from MCA: Crime, and let it claim ownership of villager assault/death detection so one attack is not counted by both mods. Turning this off makes Crime's authority claim fail, and native detection resumes for the next event — there is never a window where neither mod is watching. |
+| `enableCrimeIntegration` | `true` | Accept civic incidents and resolutions from MCA: Crime (source namespace `mcacrime`). With this off its writes are refused as `DISABLED`. Its detection-authority claim is a separate mechanism and is unaffected, so to hand villager assault and killing detection back to this mod switch Crime's own `enableReputation` off as well. |
+| `enableCorpsesIntegration` | `true` | Accept corpse looting and villager revival incidents from MCA: Corpses (source namespace `mcacorpses`). With this off its writes are refused as `DISABLED`. *(0.6.5+)* |
 | `coreAuthorityUndeclaredKinds` | `ASSAULT_KILL_ONLY` | How much to trust a companion that registers as a core incident authority without declaring which kinds it detects. `TRUST_LEGACY` lets it claim any kind, as an undeclared authority could before this option existed. `ASSAULT_KILL_ONLY` — the default — only honours it for villager assault and villager killing, the two kinds that existed when an authority could be undeclared; rescue, cure, raid, and PvP stay natively detected. `IGNORE` honours an undeclared authority for nothing. A companion that declares its kinds is unaffected either way. |
 | `mirrorQuestsFallbackState` | `true` | After each commit, mirror score/tier/title into Quests' own fallback store, so removing this mod later leaves Quests with sensible standing instead of resetting everyone. |
 | `migrateLegacyQuestsData` | `true` | Import a pre-Reputation world's shared Quests village scores into per-player baselines, exactly once per player. See MIGRATION.md. |
@@ -152,6 +155,7 @@ None of these change what the server records. They change what you are shown.
 | Option | Default | What it does |
 |---|---|---|
 | `showReputationButton` | `true` | Add the Standing button to MCA's villager interaction screen. |
+| `reputationButtonCorner` | `BOTTOM_LEFT` | Corner of MCA's interaction screen that holds the Standing button: `TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT` or `BOTTOM_RIGHT`, shifting clear of existing buttons when another mod already occupies that corner. Before 0.6.3 it was always `TOP_LEFT`, where MCA's villager information covered it. |
 | `showChangeActionBar` | `true` | Show routine standing changes as a single merged action-bar line. |
 | `showTierToasts` | `true` | Toast the first time you reach a new best tier with a village. Re-entering a tier you have held before does not toast. |
 | `showNegativeTierMessages` | `true` | Show a subdued message when your standing falls to a lower tier. |

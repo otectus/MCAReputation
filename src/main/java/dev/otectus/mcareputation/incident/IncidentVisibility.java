@@ -1,10 +1,13 @@
 package dev.otectus.mcareputation.incident;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
 import dev.otectus.mcareputation.util.EnumCodecs;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Who can initially know an incident (spec §19.2). Visibility is decided once, when the incident is
@@ -38,9 +41,18 @@ public enum IncidentVisibility {
     GLOBAL_RESERVED;
 
     private static final String GLOBAL_JSON = "global";
+    private static final String LEGACY_PUBLIC_ALIAS = "public";
 
-    public static final Codec<IncidentVisibility> CODEC =
-            EnumCodecs.codec(IncidentVisibility.class, IncidentVisibility::jsonName);
+    private static final String LEGAL_NAMES = Arrays.stream(values())
+            .map(IncidentVisibility::jsonName)
+            .collect(Collectors.joining(", "));
+
+    public static final Codec<IncidentVisibility> CODEC = Codec.STRING.comapFlatMap(
+            raw -> byName(raw)
+                    .map(DataResult::success)
+                    .orElseGet(() -> DataResult.error(
+                            () -> "Unknown IncidentVisibility: '" + raw + "' (expected one of: " + LEGAL_NAMES + ")")),
+            IncidentVisibility::jsonName);
 
     /** The JSON/NBT spelling. {@code GLOBAL_RESERVED} is written as {@code "global"} per §7/§14. */
     public String jsonName() {
@@ -48,6 +60,9 @@ public enum IncidentVisibility {
     }
 
     public static Optional<IncidentVisibility> byName(String raw) {
+        if (raw != null && LEGACY_PUBLIC_ALIAS.equals(raw.strip().toLowerCase(Locale.ROOT))) {
+            return Optional.of(VILLAGE);
+        }
         return EnumCodecs.byName(IncidentVisibility.class, IncidentVisibility::jsonName, raw);
     }
 
