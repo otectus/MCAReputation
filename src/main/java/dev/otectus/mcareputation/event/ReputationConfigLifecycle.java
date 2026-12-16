@@ -5,7 +5,9 @@ import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.reputation.ReconciliationService;
 import dev.otectus.mcareputation.reputation.ReputationPolicy;
 import dev.otectus.mcareputation.state.ReputationSavedData;
+import com.electronwill.nightconfig.core.CommentedConfig;
 import net.minecraft.server.MinecraftServer;
+import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 import net.minecraftforge.server.ServerLifecycleHooks;
@@ -59,6 +61,7 @@ public final class ReputationConfigLifecycle {
         if (!isOurs(event.getConfig())) {
             return;
         }
+        canonicalizeEnums(event.getConfig());
         // First read: there is no previous state to transition from, so nothing is taken down.
         latch();
     }
@@ -67,6 +70,7 @@ public final class ReputationConfigLifecycle {
         if (!isOurs(event.getConfig())) {
             return;
         }
+        canonicalizeEnums(event.getConfig());
         boolean scoreboardWas = scoreboardEnabled;
         boolean tabListWas = tabListEnabled;
         latch();
@@ -100,6 +104,34 @@ public final class ReputationConfigLifecycle {
         policy = McaReputationConfig.snapshot();
         scoreboardEnabled = McaReputationConfig.scoreboardObjectiveEnabled();
         tabListEnabled = McaReputationConfig.tabListTierEnabled();
+    }
+
+    /**
+     * Leaves this config's enum values as the names its file holds (0.6.6). The loader has already
+     * inserted any missing or invalid key by now, as an {@code Enum} instance that config tools such as
+     * Jupiter report as a missing entry; see {@link McaReputationConfig#canonicalizeEnumValues}.
+     */
+    private static void canonicalizeEnums(ModConfig config) {
+        ForgeConfigSpec spec = switch (config.getType()) {
+            case COMMON -> McaReputationConfig.COMMON_SPEC;
+            case CLIENT -> McaReputationConfig.CLIENT_SPEC;
+            default -> null;
+        };
+        try {
+            CommentedConfig data = config.getConfigData();
+            if (spec == null || data == null) {
+                return;
+            }
+            int rewritten = McaReputationConfig.canonicalizeEnumValues(spec.getSpec(), data);
+            if (rewritten > 0) {
+                McaReputation.LOGGER.debug("[MCA: Reputation] wrote {} enum value(s) in {} as their names",
+                        rewritten, config.getFileName());
+            }
+        } catch (Throwable t) {
+            McaReputation.LOGGER.warn("[MCA: Reputation] could not normalise the enum values in {}; "
+                    + "the settings still apply, but a config editor may not list them until restart",
+                    config.getFileName(), t);
+        }
     }
 
     /** Another mod's config reload is not ours to react to. */

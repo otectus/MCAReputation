@@ -4,6 +4,7 @@ import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.TestFixtures;
 import dev.otectus.mcareputation.incident.BuiltinIncidents;
 import dev.otectus.mcareputation.incident.IncidentStatus;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -170,5 +171,109 @@ class McaReputationApiTest {
                 requestFrom(new net.minecraft.resources.ResourceLocation("mcacorpses", "corpses")));
         assertFalse(record.applied());
         assertEquals(ReputationResult.Reason.DISABLED, record.reason());
+    }
+
+    @Test
+    void crimeWritesAcceptedProbeWithNullServerRefusesWithoutErrorOrNpe() {
+        ResourceLocation crimeSource = new ResourceLocation("mcacrime", "crime_bridge");
+
+        McaReputationConfig.TestOverrides.enabled = true;
+        McaReputationConfig.TestOverrides.crimeIntegration = true;
+        ResolutionResult active = McaReputationApi.resolve(null, null, null, null,
+                IncidentStatus.ATONED, crimeSource);
+        assertFalse(active.applied());
+        assertEquals(ResolutionResult.Reason.INVALID, active.reason());
+
+        McaReputationConfig.TestOverrides.crimeIntegration = false;
+        ResolutionResult crimeOff = McaReputationApi.resolve(null, null, null, null,
+                IncidentStatus.ATONED, crimeSource);
+        assertFalse(crimeOff.applied());
+        assertEquals(ResolutionResult.Reason.DISABLED, crimeOff.reason());
+
+        McaReputationConfig.TestOverrides.crimeIntegration = true;
+        McaReputationConfig.TestOverrides.enabled = false;
+        ResolutionResult masterOff = McaReputationApi.resolve(null, null, null, null,
+                IncidentStatus.ATONED, crimeSource);
+        assertFalse(masterOff.applied());
+        assertEquals(ResolutionResult.Reason.DISABLED, masterOff.reason());
+    }
+
+    @Test
+    void resolveSelectorAndBoundWithNullServerReturnInvalidOrDisabledWithoutThrowing() {
+        ResourceLocation source = new ResourceLocation("examplemod", "quests");
+        IncidentQuery selector = IncidentQuery.builder().newestOnly(true).build();
+        SpeakerContext speaker = SpeakerContext.of(TestFixtures.VILLAGER_1, true);
+        java.util.UUID incidentId = java.util.UUID.randomUUID();
+
+        McaReputationConfig.TestOverrides.enabled = true;
+        assertEquals(ResolutionResult.Reason.INVALID,
+                McaReputationApi.resolveBySelector(null, TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3,
+                        selector, IncidentStatus.ATONED, source).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                McaReputationApi.resolveBySelector(null, TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3,
+                        selector, speaker, IncidentStatus.ATONED, source).reason());
+        assertEquals(ResolutionResult.Reason.INVALID,
+                McaReputationApi.resolveBound(null, TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3,
+                        incidentId, IncidentStatus.ATONED, source, "op-1").reason());
+
+        McaReputationConfig.TestOverrides.enabled = false;
+        assertEquals(ResolutionResult.Reason.DISABLED,
+                McaReputationApi.resolveBySelector(null, TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3,
+                        selector, IncidentStatus.ATONED, source).reason());
+        assertEquals(ResolutionResult.Reason.DISABLED,
+                McaReputationApi.resolveBySelector(null, TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3,
+                        selector, speaker, IncidentStatus.ATONED, source).reason());
+        assertEquals(ResolutionResult.Reason.DISABLED,
+                McaReputationApi.resolveBound(null, TestFixtures.PLAYER_A, TestFixtures.OVERWORLD_3,
+                        incidentId, IncidentStatus.ATONED, source, "op-1").reason());
+    }
+
+    @Test
+    void isIntegrationEnabledReflectsMasterAndCompanionSwitches() {
+        ResourceLocation quests = BuiltinIncidents.SOURCE_QUESTS;
+        ResourceLocation conversations = BuiltinIncidents.SOURCE_CONVERSATIONS;
+        ResourceLocation crime = new ResourceLocation("mcacrime", "crime_bridge");
+        ResourceLocation corpses = new ResourceLocation("mcacorpses", "corpses");
+        ResourceLocation kingdoms = new ResourceLocation("mcakingdoms", "mca_reputation_sync");
+        ResourceLocation legacyKingdoms = new ResourceLocation("ultima_kingdoms", "mca_reputation_sync");
+        ResourceLocation townstead = TOWNSTEAD_DEEDS;
+        ResourceLocation thirdParty = new ResourceLocation("examplemod", "custom");
+
+        McaReputationConfig.TestOverrides.enabled = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(null));
+        assertFalse(McaReputationApi.isIntegrationEnabled(thirdParty));
+        assertFalse(McaReputationApi.isIntegrationEnabled(crime));
+
+        McaReputationConfig.TestOverrides.enabled = true;
+        assertTrue(McaReputationApi.isIntegrationEnabled(null));
+        assertTrue(McaReputationApi.isIntegrationEnabled(thirdParty));
+        assertTrue(McaReputationApi.isIntegrationEnabled(quests));
+        assertTrue(McaReputationApi.isIntegrationEnabled(conversations));
+        assertTrue(McaReputationApi.isIntegrationEnabled(crime));
+        assertTrue(McaReputationApi.isIntegrationEnabled(corpses));
+        assertTrue(McaReputationApi.isIntegrationEnabled(kingdoms));
+        assertTrue(McaReputationApi.isIntegrationEnabled(legacyKingdoms));
+        assertTrue(McaReputationApi.isIntegrationEnabled(townstead));
+
+        McaReputationConfig.TestOverrides.questsIntegration = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(quests));
+        assertTrue(McaReputationApi.isIntegrationEnabled(crime));
+
+        McaReputationConfig.TestOverrides.conversationsIntegration = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(conversations));
+
+        McaReputationConfig.TestOverrides.crimeIntegration = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(crime));
+
+        McaReputationConfig.TestOverrides.corpsesIntegration = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(corpses));
+
+        McaReputationConfig.TestOverrides.kingdomsIntegration = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(kingdoms));
+        assertFalse(McaReputationApi.isIntegrationEnabled(legacyKingdoms));
+
+        McaReputationConfig.TestOverrides.townsteadIntegration = false;
+        assertFalse(McaReputationApi.isIntegrationEnabled(townstead));
+        assertTrue(McaReputationApi.isIntegrationEnabled(thirdParty));
     }
 }

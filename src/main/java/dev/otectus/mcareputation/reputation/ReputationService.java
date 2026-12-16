@@ -1590,6 +1590,11 @@ public final class ReputationService {
     public static ResolutionResult resolve(MinecraftServer server, UUID playerId, CommunityKey community,
                                            UUID incidentId, IncidentStatus status, ResourceLocation source,
                                            long gameTime) {
+        if (server == null) {
+            return ResolutionResult.notApplied(McaReputationConfig.enabled()
+                    ? ResolutionResult.Reason.INVALID
+                    : ResolutionResult.Reason.DISABLED);
+        }
         return resolveWith(ServiceContext.of(server), playerId, community, incidentId, status, source,
                 gameTime);
     }
@@ -1598,6 +1603,10 @@ public final class ReputationService {
                                         UUID incidentId, IncidentStatus status, ResourceLocation source,
                                         long gameTime) {
         try {
+            if (ctx == null || playerId == null || community == null || incidentId == null
+                    || status == null || source == null) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
             if (!ctx.isServerThread()) {
                 McaReputation.LOGGER.error("[MCA: Reputation] resolve() called off the server thread from {}; "
                         + "refusing", source);
@@ -1688,6 +1697,11 @@ public final class ReputationService {
                                                      CommunityKey community, IncidentQuery selector,
                                                      IncidentStatus status, ResourceLocation source,
                                                      long gameTime) {
+        if (server == null) {
+            return ResolutionResult.notApplied(McaReputationConfig.enabled()
+                    ? ResolutionResult.Reason.INVALID
+                    : ResolutionResult.Reason.DISABLED);
+        }
         return resolveBySelectorWith(ServiceContext.of(server), playerId, community, selector, status,
                 source, gameTime);
     }
@@ -1698,6 +1712,11 @@ public final class ReputationService {
                                                      @Nullable SpeakerContext speaker,
                                                      IncidentStatus status, ResourceLocation source,
                                                      long gameTime) {
+        if (server == null) {
+            return ResolutionResult.notApplied(McaReputationConfig.enabled()
+                    ? ResolutionResult.Reason.INVALID
+                    : ResolutionResult.Reason.DISABLED);
+        }
         return resolveBySelectorWith(ServiceContext.of(server), playerId, community, selector, speaker,
                 status, source, gameTime);
     }
@@ -1706,25 +1725,34 @@ public final class ReputationService {
                                                   CommunityKey community, IncidentQuery selector,
                                                   IncidentStatus status, ResourceLocation source,
                                                   long gameTime) {
-        if (selector == null || selector.isEmpty()) {
-            McaReputation.LOGGER.warn("[MCA: Reputation] {} tried to resolve an incident with an empty "
-                    + "selector; refusing to pick arbitrarily", source);
-            return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+        try {
+            if (selector == null || selector.isEmpty()) {
+                McaReputation.LOGGER.warn("[MCA: Reputation] {} tried to resolve an incident with an empty "
+                        + "selector; refusing to pick arbitrarily", source);
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            if (selector.knownToSpeaker()) {
+                // Awareness needs a specific villager to evaluate against, and a resolution has none.
+                // Silently ignoring the flag would resolve an incident the selector's author believed
+                // was filtered — refuse instead.
+                McaReputation.LOGGER.warn("[MCA: Reputation] {} used known_to_speaker in a resolve "
+                        + "selector; a resolution has no speaker, refusing", source);
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            if (ctx == null || playerId == null || community == null || status == null || source == null) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            List<ReputationIncidentView> candidates = selector.select(recentIncidentsWith(ctx, playerId,
+                    community, Integer.MAX_VALUE, gameTime));
+            if (candidates.isEmpty()) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.NOT_FOUND);
+            }
+            return resolveWith(ctx, playerId, community, candidates.get(0).id(), status, source, gameTime);
+        } catch (Throwable t) {
+            McaReputation.LOGGER.error("[MCA: Reputation] resolveBySelector() failed for player {}; "
+                    + "nothing was written", playerId, t);
+            return ResolutionResult.notApplied(ResolutionResult.Reason.ERROR);
         }
-        if (selector.knownToSpeaker()) {
-            // Awareness needs a specific villager to evaluate against, and a resolution has none.
-            // Silently ignoring the flag would resolve an incident the selector's author believed
-            // was filtered — refuse instead.
-            McaReputation.LOGGER.warn("[MCA: Reputation] {} used known_to_speaker in a resolve "
-                    + "selector; a resolution has no speaker, refusing", source);
-            return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
-        }
-        List<ReputationIncidentView> candidates = selector.select(recentIncidentsWith(ctx, playerId,
-                community, Integer.MAX_VALUE, gameTime));
-        if (candidates.isEmpty()) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.NOT_FOUND);
-        }
-        return resolveWith(ctx, playerId, community, candidates.get(0).id(), status, source, gameTime);
     }
 
     // ------------------------------------------------------------------
@@ -1780,22 +1808,31 @@ public final class ReputationService {
                                                   IncidentQuery selector, @Nullable SpeakerContext speaker,
                                                   IncidentStatus status, ResourceLocation source,
                                                   long gameTime) {
-        if (selector == null || selector.isEmpty()) {
-            McaReputation.LOGGER.warn("[MCA: Reputation] {} tried to resolve an incident with an empty "
-                    + "selector; refusing to pick arbitrarily", source);
-            return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+        try {
+            if (selector == null || selector.isEmpty()) {
+                McaReputation.LOGGER.warn("[MCA: Reputation] {} tried to resolve an incident with an empty "
+                        + "selector; refusing to pick arbitrarily", source);
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            if (selector.knownToSpeaker() && (speaker == null || speaker.speakerId() == null)) {
+                McaReputation.LOGGER.warn("[MCA: Reputation] {} used known_to_speaker in a resolve selector "
+                        + "with no speaker; refusing", source);
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            if (ctx == null || playerId == null || community == null || status == null || source == null) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            List<ReputationIncidentView> candidates =
+                    selectIncidentsWith(ctx, playerId, community, selector, speaker, gameTime);
+            if (candidates.isEmpty()) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.NOT_FOUND);
+            }
+            return resolveWith(ctx, playerId, community, candidates.get(0).id(), status, source, gameTime);
+        } catch (Throwable t) {
+            McaReputation.LOGGER.error("[MCA: Reputation] resolveBySelector() failed for player {}; "
+                    + "nothing was written", playerId, t);
+            return ResolutionResult.notApplied(ResolutionResult.Reason.ERROR);
         }
-        if (selector.knownToSpeaker() && (speaker == null || speaker.speakerId() == null)) {
-            McaReputation.LOGGER.warn("[MCA: Reputation] {} used known_to_speaker in a resolve selector "
-                    + "with no speaker; refusing", source);
-            return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
-        }
-        List<ReputationIncidentView> candidates =
-                selectIncidentsWith(ctx, playerId, community, selector, speaker, gameTime);
-        if (candidates.isEmpty()) {
-            return ResolutionResult.notApplied(ResolutionResult.Reason.NOT_FOUND);
-        }
-        return resolveWith(ctx, playerId, community, candidates.get(0).id(), status, source, gameTime);
     }
 
     /**
@@ -1810,6 +1847,11 @@ public final class ReputationService {
     public static ResolutionResult resolveBound(MinecraftServer server, UUID playerId, CommunityKey community,
                                                 UUID incidentId, IncidentStatus status,
                                                 ResourceLocation source, String operationKey, long gameTime) {
+        if (server == null) {
+            return ResolutionResult.notApplied(McaReputationConfig.enabled()
+                    ? ResolutionResult.Reason.INVALID
+                    : ResolutionResult.Reason.DISABLED);
+        }
         return resolveBoundWith(ServiceContext.of(server), playerId, community, incidentId, status, source,
                 operationKey, gameTime);
     }
@@ -1818,14 +1860,22 @@ public final class ReputationService {
                                              UUID incidentId, IncidentStatus status, ResourceLocation source,
                                              String operationKey, long gameTime) {
         try {
-            if (playerId == null || community == null || incidentId == null || status == null
-                    || source == null) {
+            if (ctx == null || playerId == null || community == null || incidentId == null
+                    || status == null || source == null) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
+            }
+            if (!ctx.isServerThread()) {
+                McaReputation.LOGGER.error("[MCA: Reputation] resolveBound() called off the server thread "
+                        + "from {}; refusing", source);
                 return ResolutionResult.notApplied(ResolutionResult.Reason.INVALID);
             }
             if (operationKey == null || operationKey.isBlank()) {
                 // No identity to be idempotent under; the plain resolution is already idempotent by
                 // status strength, and there is nothing to file a receipt against.
                 return resolveWith(ctx, playerId, community, incidentId, status, source, gameTime);
+            }
+            if (!ctx.policy().enabled()) {
+                return ResolutionResult.notApplied(ResolutionResult.Reason.DISABLED);
             }
             ReputationSavedData data = ctx.data();
             if (!data.writable()) {

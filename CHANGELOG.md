@@ -5,6 +5,55 @@ All notable changes to MCA: Reputation.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] — 2026-12-14
+
+Eliminates `resolve()` NullPointerException log spam from server-free companion probes, reduces per-hit hot-path overhead in gameplay event hooks and core incident authority checks, and adds a dedicated read-only integration switch query to the API. Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged; no config key was added, renamed, or removed.
+
+### Added
+- **`McaReputationApi.isIntegrationEnabled(@Nullable ResourceLocation source)`:** additive, read-only, server-free API query returning whether both the master switch (`isEnabled()`) and `source`'s companion switch (`[integration]`) allow writes. Replaces the need for companion bridges (such as `MCA: Crime`) to probe `McaReputationApi.resolve(...)` with a `null` server.
+
+### Fixed
+- **Null-server / null-argument `resolve()` log spam (`ReputationService.resolve`, `resolveWith`, `resolveBySelector`, `resolveBySelectorWith`, `resolveBound`, `resolveBoundWith`):**
+  - Null `MinecraftServer` and null required arguments (`ctx`, `playerId`, `community`, `incidentId`, `status`, `source`) now return `ResolutionResult.Reason.DISABLED` (when Reputation is disabled) or `ResolutionResult.Reason.INVALID` cleanly before constructing `ServiceContext.of(server)` or calling `ctx.isServerThread()`.
+  - Prevents `[MCA: Reputation] resolve() failed for player null incident null; nothing was written` + `NullPointerException` (`this.val$server` is null) spam when already-released companions (`MCA: Crime 0.9.x` / `1.0.0`) probe `McaReputationApi.resolve(null, null, null, null, IncidentStatus.ATONED, SOURCE)` from `CrimeReputationCompat.writesAccepted()`.
+  - `McaReputationApi.gameTime(null)` now returns `0L` directly without raising and catching a `NullPointerException`.
+  - Both `ReputationService.resolveBySelectorWith` overloads now catch unexpected failures and return `ResolutionResult.Reason.ERROR` to uphold the API's no-throw contract.
+
+### Changed
+- **Hot-path event & authority gate ordering (`ReputationGameplayEvents`, `ReputationDeedEvents`, `CoreIncidentAuthorities`):**
+  - `CoreIncidentAuthorities.claims(...)` now checks `authority.declaredKinds()` / `undeclaredAllows(...)` **before** calling `authority.owns(kind)` or `authority.canDeliver(kind)` so authorities that declare only assault/killing are never queried on unrelated kinds (rescue, cure, raid, PvP).
+  - `CoreIncidentAuthorities.isClaimed(CoreIncidentKind)` now reads `McaReputationConfig.coreAuthorityUndeclaredKinds()` directly instead of allocating a full `ReputationPolicy` snapshot on every damage/death event.
+  - `ReputationGameplayEvents.onLivingHurt` / `onLivingDeath` and `ReputationDeedEvents.onThreatKilled` / `onVillagerCured` now filter out non-villager entities, below-threshold chip damage, and non-player damage before consulting `CoreIncidentAuthorities.isClaimed(...)`.
+
+## [0.7.0] — 2026-12-13
+
+Visual overhaul of the Standing screen, MCA interaction button, and milestone toasts with a custom 256×256 muted charcoal/slate-grey and weathered-parchment sprite atlas matching MCA: Conversations (with Stoneborn GUI text-shader compatibility), plus documentation updates covering 0.6.4–0.6.6 behavior and NeoForge parity. Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged; no config key was added, renamed, or removed.
+
+### Added
+- **`StonebornButton` (`client/StonebornButton.java`):** nine-sliced slate-grey button widget with idle, hover/focused, and disabled states, optional leading 32×32 atlas icons (`LAUREL`, `CHEVRON_LEFT`, `CHEVRON_RIGHT`, `LEDGER`, `MEDALLION`, `QUILL`), and automatic label down-scaling when narrow.
+- **Deterministic GUI atlas generator (`tools/generate_cinematic_reputation_textures.py`):** generates and `--check`-verifies both `assets/mcareputation/textures/gui/cinematic/reputation.png` and `assets/mcareputation/textures/gui/reputation.png`, enforcing zero blue-dominant pixels and 1-pixel icon cell padding (`tools/GenerateGuiTexture.java` is retained for historical reference).
+- **`StonebornGuiThemeTest`:** JUnit verification for WCAG ≥ 4.5:1 contrast across charcoal-slate and parchment surfaces, Stoneborn GUI text-shader compatibility (`0xFF68513A` whitelist and disabled-text channel > 170), 256×256 atlas dimensions, zero blue-dominant pixels, and non-empty padded 32×32 icon cells.
+
+### Changed
+- **Standing screen & HUD visual overhaul (`GuiTextures`, `GuiPalette`, `ReputationScreen`, `SpriteButton`, `ReputationClient`):**
+  - Replaced the vanilla container-style GUI with the 256×256 muted charcoal/slate-grey and weathered-parchment sprite atlas (`textures/gui/cinematic/reputation.png`, mirrored to `textures/gui/reputation.png`), matching MCA: Conversations' default cinematic palette.
+  - Added a dimmed screen backdrop (`backdropDim`), a nine-sliced `48×48` charcoal-slate outer frame with pewter trim, an elevated title banner plaque (`titleBanner`) with leading Laurel icon and auto-scaled title, a `48×48` weathered-parchment deed-ledger well, thicker progress track/fill (`7 px`) and engraved separator rule (`3 px`), and matching scroller groove/thumb sprites.
+  - Switched the Standing screen's `Done`, profile `Details` toggle (with Quill icon), and paging `SpriteButton` chevrons, as well as MCA's interaction-screen `Standing` button (with Laurel icon), to the matching nine-sliced slate-grey button chrome.
+  - Updated `GuiPalette` and `ReputationScreen` text rendering to use shadowed ivory/light-grey ink (`0xFFE3DFD4` / `0xFFBDBAB1`) on dark charcoal surfaces and unshadowed dark ink (`0xFF302D29` / `0xFF68513A`, Stoneborn text-shader safe) inside the parchment deed well; adjusted panel height (`212` max), banner spacing (`height >= 232`), Deeds heading Ledger icon, and `Details` button width.
+- **Milestone toast (`ReputationTierToast`):** replaced the vanilla toast texture with a custom `160×32` charcoal-slate plaque, `20×20` `MEDALLION` icon, shadowed title/body ink, and automatic horizontal scaling when long tier or village names exceed the toast width.
+- **Documentation (`docs/`):** updated `COMMANDS.md`, `COMPATIBILITY.md`, `CONFIGURATION.md`, `FAQ.md`, `GETTING_STARTED.md`, `PACK_AUTHORS.md`, `PROFILES_AND_OPINIONS.md`, `README.md`, `STANDING_AND_DEEDS.md`, `TOWNSTEAD.md`, and `manifest.json` for `0.6.4`–`0.6.6` features and NeoForge parity (enum config canonicalization, `FakePlayer` filtering, `mcacorpses` fallback profiles and `corpses` toggle, `mcamobcompat` / `Runic Skills` notes, repeat-credit role-family synonyms, Townstead `0.8.x` wording, and adding `TOWNSTEAD.md` to `docs/manifest.json`).
+
+## [0.6.6] — unreleased
+
+Config files stay readable to config editors after the loader repairs them. Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged; no config key was added, renamed or removed.
+
+### Fixed
+- **Jupiter "missing entry" warnings for `coreAuthorityUndeclaredKinds` and `reputationButtonCorner` (`McaReputationConfig.canonicalizeEnumValues`, `ReputationConfigLifecycle`):** when the loader inserted or repaired either enum setting (fresh install, upgrade from a file without the key, or a missing / wrong-typed value), it kept the default in memory as an `Enum` object while writing its name to disk, and Jupiter reported the key as missing until the next launch. Enum values are now held as their exact constant names after every config load and reload. A case variant the loader accepts (`"top_right"`), which Jupiter rejected on every launch, is rewritten as the constant's name (`"TOP_RIGHT"`) and keeps its meaning. A value that names no constant is still left to the loader's own warning and repair; every other key is untouched.
+- The loader's one-time "Configuration file … is not correct. Correcting" message is expected after a fresh install or an upgrade that adds keys, and no longer leaves either enum setting in a state a config editor rejects; an unchanged second launch is clean.
+
+### Added
+- `ConfigEnumCanonicalizationTest`: fresh common and client files, older files keeping their custom values, case variants, wrong-type recovery, and unknown names left to validation.
+
 ## [0.6.5] — 2026-12-05
 
 Bug fixes across repeat credit, policy snapshots, read-only stores, client UI, and feedback, plus full compatibility with the Runecraft RPG companion stack (`MCA: Corpses`, `MCA: Mob Compatibility`, `MCA: Quests`, `MCA: Conversations`, `MCA: Crime`, `MCA: Kingdoms`, `Townstead 0.8.x`, and `Runic Skills`). Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged.

@@ -144,12 +144,12 @@ public final class ReputationClient {
         int[] at = resolveButtonPosition(McaReputationConfig.reputationButtonCorner(),
                 screen.width, screen.height, buttonWidth, buttonHeight, margin,
                 occupiedWidgetRects(screen, null));
-        Button standing = Button.builder(Component.translatable("mcareputation.button.standing"),
-                        button -> openFromInteraction(screen))
-                .bounds(at[0], at[1], buttonWidth, buttonHeight)
-                .tooltip(net.minecraft.client.gui.components.Tooltip.create(
-                        Component.translatable("mcareputation.button.standing.tooltip")))
-                .build();
+        Button standing = StonebornButton.withIcon(at[0], at[1], buttonWidth, buttonHeight,
+                Component.translatable("mcareputation.button.standing"),
+                GuiTextures.Icon.LAUREL,
+                net.minecraft.client.gui.components.Tooltip.create(
+                        Component.translatable("mcareputation.button.standing.tooltip")),
+                button -> openFromInteraction(screen));
         event.addListener(standing);
         STANDING_BUTTONS.put(screen, standing);
     }

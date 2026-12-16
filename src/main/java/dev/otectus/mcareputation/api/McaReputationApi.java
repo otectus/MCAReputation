@@ -84,6 +84,29 @@ public final class McaReputationApi {
     }
 
     /**
+     * Whether the reputation system is switched on and currently accepts writes attributed to
+     * {@code source}'s mod namespace (§23's per-companion integration switches).
+     *
+     * <p>Read-only and server-free: safe to call from setup, capability negotiation, or authority
+     * checks without a {@code MinecraftServer} and without invoking a mutating entry point. Returns
+     * {@code false} when the master switch ({@link #isEnabled()}) is off or when {@code source}'s
+     * companion switch is off; sources with no dedicated switch (or {@code null}) follow
+     * {@link #isEnabled()}.
+     *
+     * <p>Additive to API version 1; {@link #getApiVersion()} deliberately does not move.
+     *
+     * @since MCA: Reputation 0.7.1
+     */
+    public static boolean isIntegrationEnabled(@Nullable ResourceLocation source) {
+        try {
+            return isEnabled() && integrationEnabled(source);
+        } catch (Throwable t) {
+            McaReputation.LOGGER.debug("[MCA: Reputation] isIntegrationEnabled failed; returning false", t);
+            return false;
+        }
+    }
+
+    /**
      * Whether requests attributed to this source's mod are currently accepted (§23's
      * {@code enableQuestsIntegration} / {@code enableConversationsIntegration} /
      * {@code enableCrimeIntegration} / {@code enableCorpsesIntegration} /
@@ -1524,9 +1547,13 @@ public final class McaReputationApi {
      * communities age on one clock — otherwise an incident's decay would depend on which dimension the
      * player happened to be standing in when it was queried.
      */
-    private static long gameTime(MinecraftServer server) {
+    private static long gameTime(@Nullable MinecraftServer server) {
+        if (server == null) {
+            return 0L;
+        }
         try {
-            return server.overworld().getGameTime();
+            ServerLevel overworld = server.overworld();
+            return overworld == null ? 0L : overworld.getGameTime();
         } catch (Throwable t) {
             return 0L;
         }

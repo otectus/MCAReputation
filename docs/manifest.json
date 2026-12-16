@@ -77,6 +77,15 @@
       "section": "players",
       "order": 8,
       "summary": "Answers to common questions on unwitnessed deeds, repeat credit, Standing button placement, capacity limits, multi-port differences, and bug reports."
+    },
+    {
+      "file": "TOWNSTEAD.md",
+      "slug": "mca-reputation-townstead",
+      "title": "MCA: Reputation: Townstead Integration & Diagnostics",
+      "nav_title": "Townstead Integration",
+      "section": "pack-makers",
+      "order": 9,
+      "summary": "Townstead 0.8.x integration contract: ownership boundaries, deed presentation, political standing, rebirth policy, and /mcarep debug townstead."
     }
   ]
 }

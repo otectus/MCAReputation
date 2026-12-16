@@ -227,7 +227,10 @@ Path: `data/mypack/mcareputation/credit_policies/escort_work.json`
 
 - Schedule entries (`1–32`) and `tail_bp` (`0 … 10000`) must be **non-increasing**.
 - `scope`: `"player_community"` or `"player_global"`.
-- `subject_limit` imposes a second per-recipient ceiling (`min(group, subject)`). `beneficiary` also matches `rescued`/`cured`/villager `subject` roles, and `client` also matches `giver`/villager `subject`. When `mcacorpses` incidents are present without bundled profile files, conditional fallback profiles are seeded automatically for `mcacorpses:corpse_looted` and `mcacorpses:villager_revived` on reload.
+- `subject_limit` imposes a second per-recipient ceiling (`min(group, subject)`). `beneficiary` also matches `rescued`/`cured`/villager `subject` roles, and `client` also matches `giver`/villager `subject`.
+- **MCA: Corpses fallback profiles (`CompanionFallbackProfiles`, `0.6.5+`):** When `mcacorpses` incident definitions referencing `social_profile` are loaded without bundled profile JSONs, reload seeding registers conditional fallbacks:
+  - `mcacorpses:corpse_looted`: Recognition `+4` (`1,344,000` ticks, `recognition`), facets (`672,000` ticks, `evaluative`) `mcareputation:lawfulness: -8` and `mcareputation:compassion: -4`, `credit_class: "adverse"`.
+  - `mcacorpses:villager_revived`: Recognition `+10` (`1,344,000` ticks, `recognition`), facet (`672,000` ticks, `historical`) `mcareputation:compassion: +10`, `credit_class: "commendable"`, `credit_policy: "mcareputation:cure_service"`.
 
 ---
 

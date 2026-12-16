@@ -139,6 +139,7 @@ to the save. `enableVillagerOpinion` switches the feature off; `opinionHearsayPe
 ```java
 int  getApiVersion();
 boolean isEnabled();
+boolean isIntegrationEnabled(@Nullable ResourceLocation source);
 
 // Communities
 Optional<CommunityKey> resolveCommunity(Entity villager);

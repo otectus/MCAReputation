@@ -62,6 +62,7 @@ MCA: Reputation watches a narrow, reliable set of physical events rather than fa
 ### Attribution rules
 
 - **Direct hits, arrows, and thrown potions** attribute to the attacking player.
+- **Fake-player automation filtering (`0.6.5+`):** `ReputationGameplayEvents` ignores `FakePlayer` automation actors across direct combat attribution, tamed-pet ownership attribution, login migration, and online decay reconciliation sweeps so mechanical killers or automated blocks never earn or lose civic standing.
 - **Tamed animals** (`OwnableEntity`) attribute damage and kills to their owner when `attributeTamedDamage = true` (default).
 - **Unattributable damage** (unrelated mobs, random explosions, environmental hazards) records nothing.
 - **Authority handoff:** If **MCA: Crime** is installed and claims assault/killing via `CoreIncidentAuthority`, MCA: Reputation stands down on those hooks so Crime records the single canonical deed instead.

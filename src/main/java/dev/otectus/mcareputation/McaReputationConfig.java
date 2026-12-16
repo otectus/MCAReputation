@@ -3,9 +3,12 @@ package dev.otectus.mcareputation;
 import dev.otectus.mcareputation.reputation.ReputationBounds;
 import dev.otectus.mcareputation.reputation.ReputationPolicy;
 import dev.otectus.mcareputation.state.StandingOutbox;
+import com.electronwill.nightconfig.core.Config;
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import net.minecraftforge.common.ForgeConfigSpec;
 import org.apache.commons.lang3.tuple.Pair;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -57,6 +60,54 @@ public final class McaReputationConfig {
         } catch (Throwable t) {
             return fallback;
         }
+    }
+
+    /**
+     * Rewrites every enum-typed value held in {@code data} to its constant's exact name, in place, and
+     * returns how many it rewrote (0.6.6).
+     *
+     * <p>When the loader inserts a missing or invalid enum key it puts the default into the live config
+     * as an {@code Enum} instance, although the file receives its name. A value read back from the file
+     * may also differ from the constant in case only ({@code "bottom_left"}), which the loader accepts.
+     * Config tools that read the live config as the file would hold it reject both — Jupiter reports the
+     * key as a missing entry. Only the representation changes: a value that names no constant is left
+     * for the loader's own validation, and every other key is untouched.
+     */
+    public static int canonicalizeEnumValues(UnmodifiableConfig spec, Config data) {
+        int rewritten = 0;
+        for (UnmodifiableConfig.Entry entry : spec.entrySet()) {
+            List<String> key = List.of(entry.getKey());
+            Object specValue = entry.getValue();
+            Object stored = data.get(key);
+            if (specValue instanceof UnmodifiableConfig section) {
+                if (stored instanceof Config child) {
+                    rewritten += canonicalizeEnumValues(section, child);
+                }
+            } else if (specValue instanceof ForgeConfigSpec.ValueSpec value
+                    && value.getDefault() instanceof Enum<?> fallback) {
+                String canonical = canonicalEnumName(fallback.getDeclaringClass(), stored);
+                if (canonical != null && !canonical.equals(stored)) {
+                    data.set(key, canonical);
+                    rewritten++;
+                }
+            }
+        }
+        return rewritten;
+    }
+
+    /** The exact constant name {@code stored} denotes in {@code type}, or {@code null} if it names none. */
+    private static String canonicalEnumName(Class<?> type, Object stored) {
+        if (stored instanceof Enum<?> constant) {
+            return type.isInstance(constant) ? constant.name() : null;
+        }
+        if (stored instanceof String name) {
+            for (Object constant : type.getEnumConstants()) {
+                if (((Enum<?>) constant).name().equalsIgnoreCase(name)) {
+                    return ((Enum<?>) constant).name();
+                }
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------

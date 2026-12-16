@@ -46,9 +46,9 @@ import java.util.UUID;
  * are independent of each other and of it, so keeping them apart means neither file has to be read to
  * understand the other, and a deed can be switched off in config without touching assault detection.
  *
- * <p>Every hook follows the same gate order as §20's: cheap config reads, then the authority claim,
- * then any reflective MCA test. The claim is checked before the MCA question for the same reason it
- * is there — a claimed kind should cost a list read, not a reflective lookup.
+ * <p>Every hook filters non-qualifying entities and missing attribution before consulting
+ * {@link CoreIncidentAuthorities#isClaimed}, so non-villager entities and unrelated deaths do not
+ * pay companion authority checks.
  *
  * <p>Stateless by construction. The anti-farm rules live entirely in {@link DeedKeys}, which the
  * ledger's own dedupe then enforces, so nothing here has to be swept, reset, or reasoned about across
@@ -90,9 +90,6 @@ public final class ReputationDeedEvents {
         if (!McaReputationConfig.enabled() || !McaReputationConfig.coreRescueEnabled()) {
             return;
         }
-        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_RESCUE)) {
-            return;
-        }
         if (!(dead instanceof Mob mob) || !(dead instanceof Enemy)) {
             return;
         }
@@ -102,6 +99,9 @@ public final class ReputationDeedEvents {
         }
         Optional<LivingEntity> threatened = threatenedVillager(level, mob);
         if (threatened.isEmpty()) {
+            return;
+        }
+        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_RESCUE)) {
             return;
         }
         ServerPlayer player = responsible.get();
@@ -178,14 +178,14 @@ public final class ReputationDeedEvents {
         if (!McaReputationConfig.enabled() || !McaReputationConfig.coreCureEnabled()) {
             return;
         }
-        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_CURE)) {
-            return;
-        }
         if (!(zombie instanceof ZombieVillager)) {
             return;
         }
         LivingEntity outcome = event.getOutcome();
         if (!McaCompat.isMcaVillager(outcome)) {
+            return;
+        }
+        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_CURE)) {
             return;
         }
         Optional<UUID> curer = conversionPlayer(zombie);

@@ -8,6 +8,7 @@ Machine-generated map of this mod. Read this first when picking the project up.
 
 | | |
 |---|---|
+| Loader | forge-1.20.1 |
 | Minecraft | 1.20.1 |
 | Forge | 47.4.10 |
 | Java | 17 |
@@ -15,7 +16,7 @@ Machine-generated map of this mod. Read this first when picking the project up.
 | ForgeGradle | [6.0,6.2) |
 | Mappings | official 1.20.1 |
 | Parchment plugin | no |
-| Mixins | no |
+| Mixins | yes |
 | Datagen wired into resources | no |
 
 ## Source layout
@@ -25,7 +26,7 @@ dev.otectus.mcareputation                            3 files
 dev.otectus.mcareputation.api                        38 files
 dev.otectus.mcareputation.api.event                  7 files
 dev.otectus.mcareputation.api.profile                12 files
-dev.otectus.mcareputation.client                     14 files
+dev.otectus.mcareputation.client                     15 files
 dev.otectus.mcareputation.command                    2 files
 dev.otectus.mcareputation.community                  3 files
 dev.otectus.mcareputation.compat                     3 files
@@ -79,6 +80,9 @@ _No datagen providers detected — assets and data JSON are hand-written._
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
 <!-- MODMAP:AUTO:END — everything below is hand-maintained and preserved -->
+
+
+
 
 
 

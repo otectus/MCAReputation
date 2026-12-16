@@ -66,19 +66,19 @@ All suite integrations are optional and ordered cleanly (`MCA` → `MCA: Reputat
 
 ## Townstead (`townstead`) Integration
 
-MCA: Reputation (`0.6.2+`) includes a dedicated optional adapter over **Townstead 0.8.x**'s (`0.8.0`, `0.8.1`) public `api.v1` contract (`com.aetherianartificer.townstead.api.v1`).
+MCA: Reputation (`0.6.2+`) includes a dedicated optional adapter over **Townstead 0.8.x**'s (`0.8.0`, `0.8.1`) public `api.v1` contract (`com.aetherianartificer.townstead.api.v1`). See [Townstead Integration & Diagnostics](TOWNSTEAD.md) for the full contract and upstream notes.
 
-| Area | How it works with Townstead 0.8.0 |
+| Area | How it works with Townstead 0.8.x |
 |---|---|
 | **Townstead's three deeds** | Townstead submits `townstead:building_raised` (`+6`), `townstead:building_upgraded` (`+4`), and `townstead:spirit_tier_reached` (`+10`) under `townstead:deeds` when a player reports a building or spirit milestone. |
-| **Readable deed lines & gossip** | Because Townstead 0.8.0 submits deeds with no subject slot and raw building IDs, MCA: Reputation renders them as readable localized lines (*"Helped establish the village's Bakery"*, *"Helped improve the village's Butchery"*, *"Helped the village grow into its next stage (...)"*) using `buildingType.<id>` with humanized fallbacks. Overriding those incident definitions in a datapack cleanly bypasses this rule. |
+| **Readable deed lines & gossip** | Because Townstead 0.8.x submits deeds with no subject slot and raw building IDs, MCA: Reputation renders them as readable localized lines (*"Helped establish the village's Bakery"*, *"Helped improve the village's Butchery"*, *"Helped the village grow into its next stage (...)"*) using `buildingType.<id>` with humanized fallbacks. Overriding those incident definitions in a datapack cleanly bypasses this rule. |
 | **Chronicles & Political Standing** | Townstead reads Reputation incidents for its Chronicles and computes its own political standing (`hearts / 10 + Townstead deed points + Reputation standing / 10`, integer division). Reputation never writes back into political standing or MCA hearts. |
-| **Rebirth behaviour** | Starting a new Townstead life clears MCA hearts and Townstead's own ledger, but **preserves your MCA: Reputation history and standing** (keyed by player UUID; Townstead 0.8.0 publishes no rebirth event). |
+| **Rebirth behaviour** | Starting a new Townstead life clears MCA hearts and Townstead's own ledger, but **preserves your MCA: Reputation history and standing** (keyed by player UUID; Townstead 0.8.x publishes no rebirth event). |
 | **Dialogue screen note** | Townstead's custom dialogue screen does not host the **Standing** button; use the **Open Standing** keybind or `/mcareputation get here`. |
 | **Switch & diagnostics** | `enableTownsteadIntegration` refuses `townstead:*` writes as `DISABLED` without queuing backlog. Run `/mcareputation debug townstead` to inspect binding state, `api.v1` capabilities, session intake tallies, and Townstead events vs. accepted deeds. |
 
 - **Older Townstead (`0.7.x`):** Launches cleanly inside `[0.7.5,0.9)`; the adapter reports Townstead as `UNSUPPORTED` (no `api.v1`) and stays inactive.
-- **No social profiles on Townstead deeds:** Townstead 0.8.0's three deeds do not author `social_profile` (since building credit is by reporter rather than verified builder), so they move standing without adding profile evidence.
+- **No social profiles on Townstead deeds:** Townstead 0.8.x's three deeds do not author `social_profile` (since building credit is by reporter rather than verified builder), so they move standing without adding profile evidence.
 
 ---
 
@@ -86,13 +86,13 @@ MCA: Reputation (`0.6.2+`) includes a dedicated optional adapter over **Townstea
 
 | Aspect | 1.20.1 Forge (Canonical) | 1.21.1 NeoForge | 26.2 Fabric |
 |---|---|---|---|
-| **Current Mod Version** | `0.6.5` | `0.6.3` | `0.5.0` |
+| **Current Mod Version** | `0.6.6` | `0.6.6` | `0.5.0` |
 | **Loader & Java** | Forge `47.4.10+` · Java 17 | NeoForge `21.1.249+` · Java 21 | Fabric Loader `>=0.19.5` · Java 25 |
 | **Mandatory Deps** | MCA Reborn `[7.6,8)` | MCA Reborn `[7.7,8)` (audited `7.7.36-beta.3`) | MCA Reborn `>=8.1.11`, Fabric API, Forge Config API Port `>=26.2.1` |
 | **API / Wire / Save Format** | API v1 · Protocol `"5"` · Save Format `4` | API v2 · Protocol `"6"` · Save Format `4` | API v3 · Wire Gen `5` (config handshake) · Save Format `2` |
 | **Public Profiles (`0.6.0`)** | Yes | Yes | Not yet |
 | **Standing Journal (`0.6.1`)** | Yes | Yes (parity) | Not yet |
-| **Townstead 0.8.0 (`0.6.2`)** | Yes (runtime-checked on Forge) | Adapter built from source; **no published NeoForge Townstead 0.8.0 yet** (0.7.6 reports unsupported) | Not yet |
+| **Townstead 0.8.x (`0.6.2`)** | Yes (runtime-checked on Forge) | Adapter built from source; **no published NeoForge Townstead 0.8.x yet** (0.7.6 reports unsupported) | Not yet |
 | **Button Corner Config (`0.6.3`)** | Yes (`BOTTOM_LEFT` default) | Yes (`BOTTOM_LEFT` default) | Not yet (`TOP_LEFT`) |
 | **Mixins** | None | None | **1 mixin** (`ServerPlayerMixin`) for `enableTabListTier` |
 | **Save File Location** | `<world>/data/mcareputation.dat` | `<world>/data/mcareputation.dat` | `<world>/data/mcareputation/reputation.dat` (`LegacyLedgerDiscovery` auto-copies legacy Forge saves) |
@@ -101,9 +101,10 @@ MCA: Reputation (`0.6.2+`) includes a dedicated optional adapter over **Townstea
 
 - **1.21.1 NeoForge (`MCAReputation_1.21.1`):**
   - **API v2:** Companion mods on 1.21.1 must compile against the NeoForge `apiJar` because events extend NeoForge's `Event` instead of Forge's.
+  - **Full `0.6.4`–`0.6.6` feature parity:** Mirrors Forge `0.6.4` (live and cached MCA village names across writes, reads, commands, feedback, and gossip), `0.6.5` (`enableCorpsesIntegration`, `"public"` visibility alias, `CompanionFallbackProfiles`, `mcamobcompat_hostile` & `mcamobcompat:proxy` handling, `FakePlayer` filtering, repeat-credit and policy-snapshot fixes, read-only store guards, feedback merging, collision-avoiding Standing button, and `Runic Skills` optional ordering), and `0.6.6` (`McaReputationConfig.canonicalizeEnumValues` enum config canonicalization).
   - **Durable saves:** Overrides NeoForge's async `SavedData.save` with synchronous `DurableDataWriter` atomic temp-file writes so journal cursors never outrun disk commits.
-  - **Extra diagnostic:** Includes `/mcareputation debug integrations` listing live toggles including `kingdoms` and `townstead`.
-  - **Companion availability:** Quests, Conversations, Crime (without thief-combat exemptions yet), and Mob Compatibility run on 1.21.1 NeoForge; Townstead 0.8.0 and MCA: Kingdoms do not have published 1.21.1 NeoForge jars yet.
+  - **Extra diagnostic:** Includes `/mcareputation debug integrations` listing live toggles including `quests`, `conversations`, `crime`, `kingdoms`, `corpses`, and `townstead`.
+  - **Companion availability:** Quests, Conversations, Crime, Mob Compatibility, Corpses, and Runic Skills run on 1.21.1 NeoForge; Townstead 0.8.x and MCA: Kingdoms do not have published 1.21.1 NeoForge jars yet.
 - **26.2 Fabric (`MCAReputation_26.2`):**
   - **API v3 & configuration handshake:** Uses Fabric's configuration-phase handshake (`WIRE_GENERATION = 5`). Fabric companion ports (`MCA: Quests`, `MCA: Conversations`) must build against the Fabric API v3 jar; no Fabric build of `MCA: Crime` exists yet (`enableCrimeIntegration` exists as a forward-compatible config key).
   - **Event timing differences:** Fatal hits do not fire `AFTER_DAMAGE` (cosmetic only on the superseded assault record); zombie villager cures stage for 1 tick after `MOB_CONVERSION` (capped at 64 pending / 40 ticks) and search loaded levels; raids without a resolvable `Raids#getId` are skipped with a debug line.

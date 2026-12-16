@@ -14,6 +14,7 @@ Two guarantees hold for every setting:
 
 1. **Turning a subsystem off never deletes saved data.** Disabling `enableScoreDecay`, `enableProfiles`, `enableReputation`, or any integration switch pauses behavior without wiping scores, deeds, titles, or profile evidence.
 2. **Bounds can only tighten, never overflow.** Accessors clamp every config option against hard structural ceilings in `ReputationBounds` and `ReputationPolicy`.
+3. **Enum config canonicalization (`0.6.6+`):** On `ModConfigEvent.Loading` and `ModConfigEvent.Reloading`, `ReputationConfigLifecycle.canonicalizeEnums` invokes `McaReputationConfig.canonicalizeEnumValues` to rewrite loader-inserted `Enum` instances or case-variant strings (such as `"bottom_right"`) in `[integration].coreAuthorityUndeclaredKinds` and `[display].reputationButtonCorner` into their exact uppercase constant names (e.g., `"ASSAULT_KILL_ONLY"`, `"TOP_RIGHT"`, `"BOTTOM_LEFT"`), preventing third-party config GUIs like **Jupiter** from flagging false `"missing entry"` errors while preserving valid choices.
 
 ---
 

@@ -78,7 +78,7 @@ Repeatedly farming positive deeds earns progressively less profile credit inside
 | `mercy_sparing` | `100, 50, 0` | `beneficiary`: `100, 0` |
 | `commission_work` | `100, 100, 75, 50, 25, 0` | `client`: `100, 50, 25, 0` |
 
-Both ceilings apply (`min(group %, subject %)`), and the tail is `0%`, meaning rescuing the same villager repeatedly stops yielding profile points until the 14-day window rolls over.
+Both ceilings apply (`min(group %, subject %)`), and the tail is `0%`, meaning rescuing the same villager repeatedly stops yielding profile points until the 14-day window rolls over. Since `0.6.5`, subject matching resolves role-family synonyms automatically: `beneficiary` matches `rescued`, `cured`, or a villager `subject`, and `client` matches `giver` or a villager `subject`.
 
 ---
 
@@ -116,7 +116,7 @@ MCA: Reputation keeps clear boundaries around MCA Reborn's family and relationsh
 - **MCA Family Tree lookup:** MCA: Reputation reads MCA's `FamilyTree` (`FamilyTreeNode.getName`) solely to resolve the display name of an unloaded or deceased villager subject so historical deeds stay readable.
 - **MCA Age Gate:** MCA: Reputation exposes a villager's MCA age stage (`baby`, `toddler`, `child`, `teen`, `adult`) so companion mods like MCA: Conversations do not let babies or toddlers deliver adult civic reputation assessments.
 - **Villager Professions:** Resolved and reported in API snapshots (`minecraft:farmer`, `mca:guard`, etc.), though shipped facets weight personality rather than profession.
-- **Townstead Rebirth:** Starting a new Townstead life clears MCA hearts and Townstead's own deed ledger, while **preserving your MCA: Reputation account history and standing** (because standing is keyed by player UUID and Townstead 0.8.0 publishes no rebirth lifecycle event).
+- **Townstead Rebirth:** Starting a new Townstead life clears MCA hearts and Townstead's own deed ledger, while **preserving your MCA: Reputation account history and standing** (because standing is keyed by player UUID and Townstead 0.8.x publishes no rebirth lifecycle event).
 
 ---
 

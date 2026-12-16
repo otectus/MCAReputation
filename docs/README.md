@@ -15,7 +15,7 @@ Read these roughly in order the first time; each page stands on its own afterwar
 
 | Page | What it covers |
 |---|---|
-| [Compatibility & Ports](COMPATIBILITY.md) | MCA Reborn multi-root binding, Quests / Conversations / Crime / Kingdoms / Townstead 0.8.0 bridges, and 1.21.1 / Fabric port notes |
+| [Compatibility & Ports](COMPATIBILITY.md) | MCA Reborn multi-root binding, Quests / Conversations / Crime / Kingdoms / Corpses / Mob Compatibility / Runic Skills / Townstead 0.8.x bridges, and 1.21.1 / Fabric port notes |
 | [Commands](COMMANDS.md) | Complete `/mcareputation` (`/mcarep`) syntax, permissions, and every `debug` command |
 | [Configuration](CONFIGURATION.md) | Every option, default, range, and disabled behaviour in `mcareputation-common.toml` and `mcareputation-client.toml` |
 | [Pack Authors & API](PACK_AUTHORS.md) | Datapack schemas with complete inline JSON examples, loot conditions, advancement triggers, world migration, and developer Java API summary |
@@ -24,7 +24,7 @@ Read these roughly in order the first time; each page stands on its own afterwar
 
 | File | What it covers |
 |---|---|
-| [Townstead compatibility details](TOWNSTEAD.md) | Detailed contract, political standing formula, rebirth policy, and upstream Townstead requests |
+| [Townstead Integration & Diagnostics](TOWNSTEAD.md) | Townstead 0.8.x contract, deed presentation, political standing formula, rebirth policy, and `/mcarep debug townstead` |
 | [MCA add-on family matrix](FAMILY_COMPATIBILITY.md) | Family-wide load-order rules, probe fleet versions, and verified companion test tuples |
 | [Java API Reference](../API.md) | Full server-authoritative Java API, Forge events, standing journal, and dedupe contracts |
 | [Datapack Reference](../DATAPACK.md) | Full schema specifications and validation rules |

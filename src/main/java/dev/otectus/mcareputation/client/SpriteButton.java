@@ -1,28 +1,13 @@
 package dev.otectus.mcareputation.client;
 
-import net.minecraft.client.gui.Font;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
 /**
- * A vanilla button whose label is a sprite rather than text (spec §28.2).
- *
- * <p>The community selector used to be two buttons captioned with the literal characters
- * {@code <} and {@code >}, which is the one part of a Minecraft screen that never looks native.
- * This draws the arrow faces from {@link GuiTextures} instead.
- *
- * <p>Only {@link #renderString} is overridden, which is the whole trick: vanilla's
- * {@code AbstractButton.renderWidget} draws the button frame from {@code widgets.png} and then
- * calls {@code renderString} for the label, so replacing just that one step keeps the real vanilla
- * chrome — hover, focus and disabled states, the click sound, resource-pack compatibility — and
- * swaps only what sits on top of it. Reproducing the frame by hand would have meant duplicating
- * {@code getTextureY()}, which is private.
- *
- * <p>The message is kept rather than emptied, because with no visible caption it is the only thing
- * a screen reader has to go on (§28.4). It doubles as the tooltip, so a sighted player gets the
- * same words on hover.
+ * Stoneborn nine-sliced icon button displaying a 32x32 chevron sprite for community/page paging.
  */
 final class SpriteButton extends Button {
 
@@ -41,10 +26,20 @@ final class SpriteButton extends Button {
     }
 
     @Override
-    public void renderString(GuiGraphics graphics, Font font, int colour) {
-        GuiTextures.arrow(graphics,
-                getX() + (getWidth() - GuiTextures.ARROW_SIZE) / 2,
-                getY() + (getHeight() - GuiTextures.ARROW_SIZE) / 2,
-                pointsLeft);
+    protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        graphics.setColor(1.0F, 1.0F, 1.0F, this.alpha);
+        try {
+            GuiTextures.button(graphics, getX(), getY(), getWidth(), getHeight(),
+                    this.active, isHoveredOrFocused());
+            float arrowAlpha = this.active ? this.alpha : this.alpha * 0.45F;
+            graphics.setColor(1.0F, 1.0F, 1.0F, arrowAlpha);
+            GuiTextures.arrow(graphics,
+                    getX() + (getWidth() - GuiTextures.ARROW_SIZE) / 2,
+                    getY() + (getHeight() - GuiTextures.ARROW_SIZE) / 2,
+                    pointsLeft);
+        } finally {
+            graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
+            RenderSystem.disableBlend();
+        }
     }
 }

@@ -80,27 +80,18 @@ public final class ReputationGameplayEvents {
         if (target.level().isClientSide() || !(target.level() instanceof ServerLevel level)) {
             return;
         }
-        long gameTime = level.getServer().overworld().getGameTime();
 
         // A villager hitting a player: not an incident, but the fact the self-defence rule needs.
         if (target instanceof ServerPlayer player) {
             Entity attacker = event.getSource().getEntity();
             if (attacker != null && McaCompat.isSocialMcaVillager(attacker)) {
-                AssaultTracker.recordVillagerHitPlayer(attacker.getUUID(), player.getUUID(), gameTime);
+                AssaultTracker.recordVillagerHitPlayer(attacker.getUUID(), player.getUUID(),
+                        level.getServer().overworld().getGameTime());
             }
             return;
         }
 
         if (!McaReputationConfig.enabled() || !McaReputationConfig.coreAssaultEnabled()) {
-            return;
-        }
-        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_ASSAULT)) {
-            // A companion (MCA: Crime, typically) is detecting this itself and will file the same
-            // incident through the API. Recording here as well would charge one punch twice.
-            //
-            // Checked before the villager test rather than after: the claim is a single list read and
-            // the test is a reflective MCA lookup, so this ordering makes the claimed case cheaper on a
-            // hook that fires for every point of damage dealt in the world.
             return;
         }
         if (!McaCompat.isLivingSocialMcaVillager(target)) {
@@ -111,6 +102,15 @@ public final class ReputationGameplayEvents {
         }
         Optional<ServerPlayer> responsible = attribute(event.getSource());
         if (responsible.isEmpty()) {
+            return;
+        }
+        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_ASSAULT)) {
+            // A companion (MCA: Crime, typically) is detecting this itself and will file the same
+            // incident through the API. Recording here as well would charge one punch twice.
+            //
+            // Checked after McaCompat.isLivingSocialMcaVillager and player attribution: the entity check
+            // is a single cached Class.isInstance test, so non-MCA entities and mob-on-mob damage
+            // short-circuit before consulting companion authorities.
             return;
         }
         ServerPlayer player = responsible.get();
@@ -125,6 +125,7 @@ public final class ReputationGameplayEvents {
             // A villager with no village and none nearby has no public to be outraged (§12.2).
             return;
         }
+        long gameTime = level.getServer().overworld().getGameTime();
         recordAssault(level, player, target, community.get(), event.getAmount(), gameTime);
     }
 
@@ -211,15 +212,15 @@ public final class ReputationGameplayEvents {
         if (!McaReputationConfig.enabled() || !McaReputationConfig.coreKillingEnabled()) {
             return;
         }
-        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_KILL)) {
-            return; // as in onLivingHurt: a companion owns this deed and files it itself
-        }
         if (!McaCompat.isSocialMcaVillager(victim)) {
             return;
         }
         Optional<ServerPlayer> responsible = attribute(event.getSource());
         if (responsible.isEmpty()) {
             return;
+        }
+        if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_KILL)) {
+            return; // as in onLivingHurt: a companion owns this deed and files it itself
         }
         ServerPlayer player = responsible.get();
         if (CoreIncidentExemptions.exempt(CoreIncidentKind.MCA_VILLAGER_KILL, player, victim,

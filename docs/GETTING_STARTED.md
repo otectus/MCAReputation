@@ -12,14 +12,14 @@ Drop the mod jar into `mods/` alongside **MCA Reborn** on both the client and th
 
 | Version | Loader | Mod Version | Java | Required Dependencies | Client / Server |
 |---|---|---|---|---|---|
-| **1.20.1** | Forge `47.4.10+` (`[47,)`) | `0.6.4` | Java 17 | MCA Reborn `7.6 – 7.7` (`[7.6,8)`) | Required on both |
-| **1.21.1** | NeoForge `21.1.249+` (`[21.1.249,21.2)`) | `0.6.3` | Java 21 | MCA Reborn `7.7.x` (`[7.7,8)`) | Required on both |
+| **1.20.1** | Forge `47.4.10+` (`[47,)`) | `0.6.6` | Java 17 | MCA Reborn `7.6 – 7.7` (`[7.6,8)`) | Required on both |
+| **1.21.1** | NeoForge `21.1.249+` (`[21.1.249,21.2)`) | `0.6.6` | Java 21 | MCA Reborn `7.7.x` (`[7.7,8)`) | Required on both |
 | **26.2** | Fabric Loader `>=0.19.5` | `0.5.0` | Java 25 | Fabric API, Forge Config API Port `>=26.2.1`, MCA Reborn `>=8.1.11` | Required on both |
 
 - **Architectury API is not required by MCA: Reputation** on 1.20.1 Forge or 1.21.1 NeoForge. Only install Architectury if your chosen MCA Reborn 7.6 build asks for it; MCA 7.7+ does not.
 - **Languages included:** English (`en_us`), Spanish (`es_es`), and Simplified Chinese (`zh_cn`).
 - **One jar across MCA 7.6 and 7.7+ (1.20.1):** MCA renamed its Java package from `net.mca` to `net.conczin.mca` in 7.7.1. MCA: Reputation resolves MCA by name at startup so the same jar supports both generations.
-- **Port differences at a glance:** 1.21.1 NeoForge matches 1.20.1 Forge feature-for-feature (including public profiles, the standing journal, and the Townstead 0.8.0 adapter). Fabric 26.2 carries the 0.5.0 core feature set without profiles, the standing journal, or Townstead support yet. See [Compatibility & Ports](COMPATIBILITY.md) for the full port breakdown.
+- **Port differences at a glance:** 1.21.1 NeoForge matches 1.20.1 Forge feature-for-feature (including public profiles, the standing journal, and the Townstead 0.8.x adapter). Fabric 26.2 carries the 0.5.0 core feature set without profiles, the standing journal, or Townstead support yet. See [Compatibility & Ports](COMPATIBILITY.md) for the full port breakdown.
 
 ### Optional companion mods
 
@@ -29,7 +29,10 @@ Drop the mod jar into `mods/` alongside **MCA Reborn** on both the client and th
 | **MCA: Conversations** | Both | Villagers gossip about your deeds in their own personality's voice, standing tints trust and respect checks (`±8`), and you can ask villagers what people think of you or apologise publicly |
 | **MCA: Crime** | Both | Coordinates villager-harm detection so the same punch is never charged twice, and supports lawful-combat exemptions |
 | **MCA: Kingdoms** | Both | Synchronises local village standing changes with faction standing through the durable standing journal (1.20.1 Forge) |
-| **Townstead** (`[0.7.5,0.9)`) | Both | Townstead 0.8.0 submits building, upgrade, and village-spirit deeds rendered as readable sentences; Townstead Chronicles narrates Reputation incidents (1.20.1 Forge) |
+| **MCA: Corpses** | Both | Records `mcacorpses:corpse_looted` and `mcacorpses:villager_revived` deeds with conditional fallback social profiles (`0.6.5+`) |
+| **MCA: Mob Compatibility** | Both | Excludes hostile `mcamobcompat_hostile` raiders and resolves `mcamobcompat:proxy` guard/recruit links for rescue deeds (`0.6.5+`) |
+| **Runic Skills** | Both | Optional load ordering (`BEFORE`) and pinned `CommunityResolver` / tier-event API contracts (`0.6.5+`) |
+| **Townstead** (`[0.7.5,0.9)`) | Both | Townstead 0.8.x submits building, upgrade, and village-spirit deeds rendered as readable sentences; Townstead Chronicles narrates Reputation incidents (1.20.1 Forge) |
 
 ---
 

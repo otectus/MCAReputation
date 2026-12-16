@@ -46,8 +46,12 @@ MCA: Quests' Journal currently derives tier labels from its legacy `mcaquests:de
 **Why did standing revert after downgrading the mod?**
 If you open a save created by format `4` (`0.6.1+`) with an older version (`0.6.0` or `0.5.x`), the store detects the newer format and latches **read-only** so it does not corrupt your file. Always restore a backup taken before upgrading when downgrading across save formats. Check `/mcareputation debug quarantine` for `loadedVersion` and `readOnly`.
 
-**Why doesn't Townstead 0.8.0 work on 1.21.1 NeoForge, or why are profiles missing on 26.2 Fabric?**
-- **1.21.1 NeoForge:** Townstead `0.8.0` is currently published for Forge 1.20.1 only; NeoForge's published Townstead `0.7.6` has no `api.v1`, so Reputation's Townstead adapter reports unsupported and remains inactive.
+**Why does my log say `Configuration file ... is not correct. Correcting` once on startup, or why did Jupiter mention a missing enum entry?**
+- When upgrading from an older config missing newer keys (such as `coreAuthorityUndeclaredKinds` or `reputationButtonCorner`) or carrying an invalid type, Forge/NeoForge's TOML loader logs a normal one-time `"is not correct. Correcting"` notice while inserting missing defaults and keeping valid existing choices intact.
+- Since **`0.6.6`**, `McaReputationConfig.canonicalizeEnumValues` (via `ReputationConfigLifecycle.canonicalizeEnums` on `ModConfigEvent.Loading`/`Reloading`) converts enum values in `[integration] coreAuthorityUndeclaredKinds` and `[display] reputationButtonCorner` to exact uppercase constant strings (e.g., `"ASSAULT_KILL_ONLY"`, `"TOP_RIGHT"`, `"BOTTOM_LEFT"`), eliminating **Jupiter** `"missing entry"` warnings on enum/case-variant settings.
+
+**Why doesn't Townstead 0.8.x work on 1.21.1 NeoForge, or why are profiles missing on 26.2 Fabric?**
+- **1.21.1 NeoForge:** Townstead `0.8.x` (`0.8.0`/`0.8.1`) is currently published for Forge 1.20.1 only; NeoForge's published Townstead `0.7.6` has no `api.v1`, so Reputation's Townstead adapter reports unsupported and remains inactive.
 - **26.2 Fabric:** The Fabric `26.2` port is currently on the `0.5.0` feature baseline (core standing, deeds, witnesses, rumour, commands, datapacks, Quests/Conversations support) and does not yet ship `0.6.0` public profiles, `0.6.1` standing journal, `0.6.2` Townstead adapter, or `0.6.3` button corner config.
 
 ---
