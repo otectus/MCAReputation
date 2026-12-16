@@ -5,6 +5,11 @@ All notable changes to MCA: Reputation.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] — 2026-12-16
+
+### Fixed
+- Corrected the release version to `0.7.2` in the Forge 1.20.1 mod and API jars. Gameplay, the public API and saved data are unchanged from `0.7.1`.
+
 ## [0.7.1] — 2026-12-14
 
 Eliminates `resolve()` NullPointerException log spam from server-free companion probes, reduces per-hit hot-path overhead in gameplay event hooks and core incident authority checks, and adds a dedicated read-only integration switch query to the API. Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged; no config key was added, renamed, or removed.
