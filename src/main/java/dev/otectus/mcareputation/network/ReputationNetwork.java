@@ -14,6 +14,7 @@ import dev.otectus.mcareputation.api.profile.VillagerProfileSnapshot;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.community.CommunityResolver;
+import dev.otectus.mcareputation.compat.CanonicalActorIds;
 import dev.otectus.mcareputation.compat.McaCompat;
 import dev.otectus.mcareputation.incident.IncidentRegistry;
 import dev.otectus.mcareputation.incident.IncidentVisibility;
@@ -290,14 +291,14 @@ public final class ReputationNetwork {
                 Entity entity = level.getEntity(packet.contextEntityId());
                 boolean valid = entity != null
                         && entity.level().dimension().equals(player.level().dimension())
-                        && McaCompat.isLivingMcaVillager(entity)
+                        && McaCompat.isLivingSocialMcaVillager(entity)
                         && entity.distanceTo(player) <= MAX_CONTEXT_DISTANCE;
                 if (valid) {
                     Optional<CommunityKey> community = CommunityResolver.resolve(entity);
                     if (community.isPresent()) {
                         // Touch the metadata cache so a first-ever look at a village records its name.
                         dev.otectus.mcareputation.community.CommunityMetadata fresh =
-                                CommunityResolver.readMetadata(level, community.get(), gameTime);
+                                CommunityResolver.readMetadata(player.server, community.get(), gameTime);
                         if (fresh != CommunityMetadata.EMPTY) {
                             ReputationService.cacheCommunityMetadata(player.server, player.getUUID(),
                                     community.get(), fresh);
@@ -954,7 +955,7 @@ public final class ReputationNetwork {
         Entity entity = level.getEntity(contextEntityId);
         boolean valid = entity != null
                 && entity.level().dimension().equals(player.level().dimension())
-                && McaCompat.isLivingMcaVillager(entity)
+                && McaCompat.isLivingSocialMcaVillager(entity)
                 && entity.distanceTo(player) <= MAX_CONTEXT_DISTANCE;
         return valid ? Optional.of(entity) : Optional.empty();
     }
@@ -978,14 +979,15 @@ public final class ReputationNetwork {
             return Optional.empty();
         }
         Entity villager = context.get();
+        UUID villagerId = CanonicalActorIds.of(villager);
         ProfileQueryResult<VillagerProfileSnapshot> view = McaReputationApi
-                .getVillagerProfileDetailed(player.server, player.getUUID(), villager.getUUID(),
+                .getVillagerProfileDetailed(player.server, player.getUUID(), villagerId,
                         selected.get());
         Component opinionTier = view.value()
                 .map(snapshot -> ReputationTiers.getDefault().tierFor(snapshot.finalOpinion()).name())
                 .orElse(Component.empty());
         return ProfileProjection.villagerSummary(view, ProfileRegistryBundle.current(),
-                villager.getUUID(), villager.getName(), opinionTier,
+                villagerId, villager.getName(), opinionTier,
                 ReputationSavedData.get(player.server).isReadOnly());
     }
 
@@ -1063,8 +1065,8 @@ public final class ReputationNetwork {
             return Optional.empty();
         }
         Entity entity = context.get();
-        return McaReputationApi.getVillagerOpinion(player.server, player.getUUID(), entity.getUUID(),
-                        selected.get())
+        return McaReputationApi.getVillagerOpinion(player.server, player.getUUID(),
+                        CanonicalActorIds.of(entity), selected.get())
                 .map(opinion -> new OpinionSummary(entity.getName(),
                         ReputationTiers.getDefault().tierFor(opinion.opinion()).name(),
                         opinion.basis()));

@@ -112,13 +112,9 @@ public final class VillagerProfileResolver {
             if (raw == null || raw.isEmpty()) {
                 return Optional.empty();
             }
-            String value = raw.get().strip().toLowerCase(Locale.ROOT);
-            if (bare) {
-                int colon = value.indexOf(':');
-                if (colon >= 0) {
-                    value = value.substring(colon + 1);
-                }
-            }
+            String value = bare
+                    ? FacetDefinition.normalizePersonalityKey(raw.get())
+                    : raw.get().strip().toLowerCase(Locale.ROOT);
             return value.isEmpty() ? Optional.empty() : Optional.of(value);
         }
     }

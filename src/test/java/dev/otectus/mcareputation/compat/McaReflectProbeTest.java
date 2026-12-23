@@ -2,6 +2,7 @@ package dev.otectus.mcareputation.compat;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.net.URL;
@@ -11,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -70,6 +72,21 @@ class McaReflectProbeTest {
             assertNull(resolution.root());
             assertTrue(resolution.missing().isEmpty(),
                     "An absent MCA is not a partial binding; nothing should be reported as a required miss.");
+        }
+    }
+
+    /** MR-004: Proves McaHidingLoader actually blocks parent-classpath MCA classes on an empty jar. */
+    @Test
+    void emptyJarCannotResolveMcaClassesFromParentLoader(@TempDir Path dir) throws Exception {
+        Path emptyJar = dir.resolve("empty.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(emptyJar))) {
+            // intentionally empty
+        }
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {emptyJar.toUri().toURL()},
+                new McaHidingLoader(McaReflectProbeTest.class.getClassLoader()))) {
+            McaReflect.Resolution resolution = McaReflect.resolveAgainst(loader);
+            assertNull(resolution.root(),
+                    "an empty JAR must not vacuously inherit MCA classes from the test parent classloader");
         }
     }
 

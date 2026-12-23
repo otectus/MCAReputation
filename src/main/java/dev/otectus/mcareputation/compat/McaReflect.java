@@ -2,6 +2,7 @@ package dev.otectus.mcareputation.compat;
 
 import dev.otectus.mcareputation.McaReputation;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -9,10 +10,13 @@ import net.minecraftforge.fml.ModList;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -104,6 +108,7 @@ public final class McaReflect {
             new Member("getProfessionId", "entity.VillagerEntityMCA", "getProfessionId", true),
             new Member("getResidency", "entity.VillagerEntityMCA", "getResidency", false),
             new Member("getHomeVillage", "entity.ai.Residency", "getHomeVillage", false),
+            new Member("residency.getHome", "entity.ai.Residency", "getHome", false),
             new Member("village.getId", "server.world.data.Village", "getId", false),
             new Member("village.getName", "server.world.data.Village", "getName", false),
             new Member("village.getCenter", "server.world.data.Village", "getCenter", false),
@@ -118,6 +123,7 @@ public final class McaReflect {
             new Member("manager.getOrEmpty", "server.world.data.VillageManager", "getOrEmpty", false, int.class),
             new Member("manager.findNearestVillage", "server.world.data.VillageManager", "findNearestVillage",
                     false, BlockPos.class, int.class),
+            new Member("manager.iterator", "server.world.data.VillageManager", "iterator", false),
             new Member("familyTree.get", "server.world.data.FamilyTree", "get", false, ServerLevel.class),
             new Member("familyTree.getOrEmpty", "server.world.data.FamilyTree", "getOrEmpty", false, UUID.class),
             new Member("node.getName", "server.world.data.FamilyTreeNode", "getName", false));
@@ -137,6 +143,7 @@ public final class McaReflect {
     private static final MethodHandle GET_PROFESSION_ID;
     private static final MethodHandle GET_RESIDENCY;
     private static final MethodHandle GET_HOME_VILLAGE;
+    private static final MethodHandle RESIDENCY_GET_HOME;
     private static final MethodHandle VILLAGE_GET_ID;
     private static final MethodHandle VILLAGE_GET_NAME;
     private static final MethodHandle VILLAGE_GET_CENTER;
@@ -147,9 +154,26 @@ public final class McaReflect {
     private static final MethodHandle MANAGER_GET;
     private static final MethodHandle MANAGER_GET_OR_EMPTY;
     private static final MethodHandle MANAGER_FIND_NEAREST;
+    private static final MethodHandle MANAGER_ITERATOR;
     private static final MethodHandle FAMILY_TREE_GET;
     private static final MethodHandle FAMILY_TREE_GET_OR_EMPTY;
     private static final MethodHandle NODE_GET_NAME;
+
+    /**
+     * Soft version-gated bindings (present on newer MCA builds such as 7.8.4+, silently absent on
+     * older 7.6/7.7 builds). Never added to {@link #MISSING_OPTIONAL} because their absence on 7.6/7.7
+     * is expected rather than degraded.
+     */
+    private static final MethodHandle MANAGER_RESOLVE_RESIDENT_VILLAGE;
+    private static final MethodHandle MANAGER_HAS_UNREADABLE_SAVED_DATA;
+    private static final MethodHandle VILLAGE_ABSORBED_IDS;
+    private static final MethodHandle GET_TRACKED_VALUE;
+    private static final Object RESIDENCY_VILLAGE_PARAM;
+    private static final Object RESIDENCY_VILLAGE_DIMENSION_PARAM;
+
+    /** Persisted home-village reference read directly from a villager's tracked MCA residency data. */
+    public record HomeVillageRef(int villageId, String dimension) {
+    }
 
     static {
         String root = null;
@@ -157,6 +181,13 @@ public final class McaReflect {
         Map<String, MethodHandle> handles = new HashMap<>();
         List<String> missing = new ArrayList<>();
         List<String> missingOptional = new ArrayList<>();
+
+        MethodHandle managerResolveResidentVillage = null;
+        MethodHandle managerHasUnreadableSavedData = null;
+        MethodHandle villageAbsorbedIds = null;
+        MethodHandle getTrackedValue = null;
+        Object residencyVillageParam = null;
+        Object residencyVillageDimensionParam = null;
 
         try {
             ClassLoader loader = McaReflect.class.getClassLoader();
@@ -170,6 +201,25 @@ public final class McaReflect {
                     handles.put(member.key(), member.optional()
                             ? optionalMethod(missingOptional, owner, member.name(), member.params())
                             : method(missing, owner, member.name(), member.params()));
+                }
+                Class<?> managerClass = classes.get("server.world.data.VillageManager");
+                Class<?> villageClass = classes.get("server.world.data.Village");
+                Class<?> residencyClass = classes.get("entity.ai.Residency");
+                Class<?> villagerClass = classes.get("entity.VillagerEntityMCA");
+                managerResolveResidentVillage = softMethod(managerClass, "resolveResidentVillage",
+                        int.class, UUID.class);
+                managerHasUnreadableSavedData = softMethod(managerClass, "hasUnreadableSavedData");
+                villageAbsorbedIds = softDeclaredMethod(villageClass, "absorbedVillageIds");
+                residencyVillageParam = softStaticField(residencyClass, "VILLAGE");
+                residencyVillageDimensionParam = softStaticField(residencyClass, "VILLAGE_DIMENSION");
+                if (villagerClass != null && (residencyVillageParam != null
+                        || residencyVillageDimensionParam != null)) {
+                    try {
+                        Class<?> cParamClass = Class.forName(
+                                root + ".util.network.datasync.CParameter", false, loader);
+                        getTrackedValue = softMethod(villagerClass, "getTrackedValue", cParamClass);
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -187,6 +237,7 @@ public final class McaReflect {
         GET_PROFESSION_ID = handles.get("getProfessionId");
         GET_RESIDENCY = handles.get("getResidency");
         GET_HOME_VILLAGE = handles.get("getHomeVillage");
+        RESIDENCY_GET_HOME = handles.get("residency.getHome");
         VILLAGE_GET_ID = handles.get("village.getId");
         VILLAGE_GET_NAME = handles.get("village.getName");
         VILLAGE_GET_CENTER = handles.get("village.getCenter");
@@ -197,9 +248,16 @@ public final class McaReflect {
         MANAGER_GET = handles.get("manager.get");
         MANAGER_GET_OR_EMPTY = handles.get("manager.getOrEmpty");
         MANAGER_FIND_NEAREST = handles.get("manager.findNearestVillage");
+        MANAGER_ITERATOR = handles.get("manager.iterator");
         FAMILY_TREE_GET = handles.get("familyTree.get");
         FAMILY_TREE_GET_OR_EMPTY = handles.get("familyTree.getOrEmpty");
         NODE_GET_NAME = handles.get("node.getName");
+        MANAGER_RESOLVE_RESIDENT_VILLAGE = managerResolveResidentVillage;
+        MANAGER_HAS_UNREADABLE_SAVED_DATA = managerHasUnreadableSavedData;
+        VILLAGE_ABSORBED_IDS = villageAbsorbedIds;
+        GET_TRACKED_VALUE = getTrackedValue;
+        RESIDENCY_VILLAGE_PARAM = residencyVillageParam;
+        RESIDENCY_VILLAGE_DIMENSION_PARAM = residencyVillageDimensionParam;
         MISSING = List.copyOf(missing);
         MISSING_OPTIONAL = List.copyOf(missingOptional);
         AVAILABLE = root != null && missing.isEmpty();
@@ -321,6 +379,43 @@ public final class McaReflect {
             return MethodHandles.lookup().unreflect(resolved);
         } catch (Throwable t) {
             missingOptional.add(owner.getName() + '#' + name);
+            return null;
+        }
+    }
+
+    private static MethodHandle softMethod(Class<?> owner, String name, Class<?>... params) {
+        if (owner == null) {
+            return null;
+        }
+        try {
+            return MethodHandles.lookup().unreflect(owner.getMethod(name, params));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static MethodHandle softDeclaredMethod(Class<?> owner, String name, Class<?>... params) {
+        if (owner == null) {
+            return null;
+        }
+        try {
+            Method resolved = owner.getDeclaredMethod(name, params);
+            resolved.setAccessible(true);
+            return MethodHandles.lookup().unreflect(resolved);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Object softStaticField(Class<?> owner, String name) {
+        if (owner == null) {
+            return null;
+        }
+        try {
+            Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(null);
+        } catch (Throwable ignored) {
             return null;
         }
     }
@@ -475,6 +570,42 @@ public final class McaReflect {
         return home.isEmpty() ? OptionalInt.empty() : OptionalInt.of(villageId(home.get()));
     }
 
+    /** The villager's recorded bed location (including its dimension), when MCA reports one. */
+    public static Optional<GlobalPos> homeBedPos(Entity villager) throws Throwable {
+        if (!AVAILABLE || RESIDENCY_GET_HOME == null || !isVillager(villager)) {
+            return Optional.empty();
+        }
+        Object residency = GET_RESIDENCY.invoke(villager);
+        if (residency == null) {
+            return Optional.empty();
+        }
+        Optional<?> home = asOptional(RESIDENCY_GET_HOME.invoke(residency));
+        return home.filter(GlobalPos.class::isInstance).map(GlobalPos.class::cast);
+    }
+
+    /**
+     * The raw tracked home-village id and dimension stored on the villager's MCA residency data.
+     * Used when {@code Residency#getHomeVillage()} returns empty because the villager is travelling
+     * outside their home dimension (MCA 7.8.5+, MR-002).
+     */
+    public static Optional<HomeVillageRef> homeVillageReference(Entity villager) throws Throwable {
+        if (!AVAILABLE || GET_TRACKED_VALUE == null || RESIDENCY_VILLAGE_PARAM == null || !isVillager(villager)) {
+            return Optional.empty();
+        }
+        Object rawId = GET_TRACKED_VALUE.invoke(villager, RESIDENCY_VILLAGE_PARAM);
+        if (!(rawId instanceof Integer id) || id < 0) {
+            return Optional.empty();
+        }
+        String dimension = "";
+        if (RESIDENCY_VILLAGE_DIMENSION_PARAM != null) {
+            Object rawDim = GET_TRACKED_VALUE.invoke(villager, RESIDENCY_VILLAGE_DIMENSION_PARAM);
+            if (rawDim != null) {
+                dimension = rawDim.toString().strip();
+            }
+        }
+        return Optional.of(new HomeVillageRef(id, dimension));
+    }
+
     // ------------------------------------------------------------------
     // Family tree
     // ------------------------------------------------------------------
@@ -529,6 +660,107 @@ public final class McaReflect {
 
     public static boolean villageExists(ServerLevel level, int villageId) throws Throwable {
         return village(level, villageId).isPresent();
+    }
+
+    /**
+     * True when MCA 7.8.5+'s {@code VillageManager} quarantined an unreadable {@code mca_villages.dat}
+     * for {@code level}; false on MCA builds without that flag.
+     */
+    public static boolean hasUnreadableSavedData(ServerLevel level) throws Throwable {
+        if (!AVAILABLE || MANAGER_HAS_UNREADABLE_SAVED_DATA == null || level == null) {
+            return false;
+        }
+        Object manager = MANAGER_GET.invoke(level);
+        return manager != null && (boolean) MANAGER_HAS_UNREADABLE_SAVED_DATA.invoke(manager);
+    }
+
+    /**
+     * Resolves a retired village id through surviving villages' {@code absorbedVillageIds} when MCA
+     * exposes that set (MCA 7.8.4+, MR-003). Returns empty when unreadable, absent, or ambiguous.
+     */
+    public static OptionalInt resolveAbsorbedVillageId(ServerLevel level, int retiredId) throws Throwable {
+        if (!AVAILABLE || MANAGER_ITERATOR == null || VILLAGE_ABSORBED_IDS == null
+                || level == null || retiredId < 0 || hasUnreadableSavedData(level)) {
+            return OptionalInt.empty();
+        }
+        Object manager = MANAGER_GET.invoke(level);
+        if (manager == null) {
+            return OptionalInt.empty();
+        }
+        Object rawIter = MANAGER_ITERATOR.invoke(manager);
+        if (!(rawIter instanceof Iterator<?> iterator)) {
+            return OptionalInt.empty();
+        }
+        int found = -1;
+        while (iterator.hasNext()) {
+            Object candidate = iterator.next();
+            if (candidate == null) {
+                continue;
+            }
+            Object absorbed = VILLAGE_ABSORBED_IDS.invoke(candidate);
+            if (absorbed instanceof Collection<?> ids && ids.contains(retiredId)) {
+                int candidateId = villageId(candidate);
+                if (found >= 0 && found != candidateId) {
+                    return OptionalInt.empty();
+                }
+                found = candidateId;
+            }
+        }
+        return found >= 0 ? OptionalInt.of(found) : OptionalInt.empty();
+    }
+
+    /**
+     * Resolves a villager's village id through MCA 7.8.4+'s public
+     * {@code VillageManager#resolveResidentVillage(int, UUID)}.
+     */
+    public static OptionalInt resolveResidentVillageId(ServerLevel level, int villageId, UUID residentUuid)
+            throws Throwable {
+        if (!AVAILABLE || MANAGER_RESOLVE_RESIDENT_VILLAGE == null || level == null
+                || villageId < 0 || residentUuid == null || hasUnreadableSavedData(level)) {
+            return OptionalInt.empty();
+        }
+        Object manager = MANAGER_GET.invoke(level);
+        if (manager == null) {
+            return OptionalInt.empty();
+        }
+        Optional<?> resolved = asOptional(MANAGER_RESOLVE_RESIDENT_VILLAGE.invoke(manager, villageId, residentUuid));
+        return resolved.isEmpty() ? OptionalInt.empty() : OptionalInt.of(villageId(resolved.get()));
+    }
+
+    /**
+     * Finds the unique village in {@code level} whose resident roster contains {@code residentUuid}.
+     * Returns empty when unreadable, absent, or ambiguous across multiple villages.
+     */
+    public static OptionalInt findVillageIdContainingResident(ServerLevel level, UUID residentUuid)
+            throws Throwable {
+        if (!AVAILABLE || MANAGER_ITERATOR == null || level == null || residentUuid == null
+                || hasUnreadableSavedData(level)) {
+            return OptionalInt.empty();
+        }
+        Object manager = MANAGER_GET.invoke(level);
+        if (manager == null) {
+            return OptionalInt.empty();
+        }
+        Object rawIter = MANAGER_ITERATOR.invoke(manager);
+        if (!(rawIter instanceof Iterator<?> iterator)) {
+            return OptionalInt.empty();
+        }
+        int found = -1;
+        while (iterator.hasNext()) {
+            Object candidate = iterator.next();
+            if (candidate == null) {
+                continue;
+            }
+            Object names = VILLAGE_GET_RESIDENT_NAMES.invoke(candidate);
+            if (names instanceof Map<?, ?> map && map.containsKey(residentUuid)) {
+                int candidateId = villageId(candidate);
+                if (found >= 0 && found != candidateId) {
+                    return OptionalInt.empty();
+                }
+                found = candidateId;
+            }
+        }
+        return found >= 0 ? OptionalInt.of(found) : OptionalInt.empty();
     }
 
     public static Optional<String> villageName(ServerLevel level, int villageId) throws Throwable {

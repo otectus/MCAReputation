@@ -7,7 +7,9 @@ import dev.otectus.mcareputation.api.ReputationRequest;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.community.CommunityResolver;
+import dev.otectus.mcareputation.compat.CanonicalActorIds;
 import dev.otectus.mcareputation.compat.McaCompat;
+import dev.otectus.mcareputation.compat.McaReflect;
 import dev.otectus.mcareputation.incident.BuiltinIncidents;
 import dev.otectus.mcareputation.incident.IncidentSubject;
 import dev.otectus.mcareputation.incident.WitnessResolver;
@@ -121,15 +123,16 @@ public final class ReputationDeedEvents {
         long gameTime = server.overworld().getGameTime();
 
         Set<UUID> witnesses = WitnessResolver.resolve(level, villager.position(), player, villager, true);
+        UUID villagerId = CanonicalActorIds.of(villager);
 
         ReputationRequest request = ReputationRequest
                 .builder(server, player.getUUID(), community, BuiltinIncidents.VILLAGER_RESCUED,
                         BuiltinIncidents.SOURCE_CORE)
                 // A bucket, not a sliding window: a player who can restart the window by acting sooner
                 // has a farm. Kiting the same skeleton back to the same villager pays once per bucket.
-                .dedupeKey(DeedKeys.rescue(player.getUUID(), villager.getUUID(),
+                .dedupeKey(DeedKeys.rescue(player.getUUID(), villagerId,
                         DeedKeys.bucket(gameTime, McaReputationConfig.rescueCoalesceTicks())))
-                .subject(IncidentSubject.villager(villager.getUUID(),
+                .subject(IncidentSubject.villager(villagerId,
                         McaCompat.villagerName(villager).orElse(""), "beneficiary"))
                 .witnesses(witnesses)
                 .context(BuiltinIncidents.CONTEXT_THREAT, EntityType.getKey(mob.getType()).toString())
@@ -182,9 +185,13 @@ public final class ReputationDeedEvents {
             return;
         }
         LivingEntity outcome = event.getOutcome();
-        if (!McaCompat.isMcaVillager(outcome)) {
+        boolean isMca = McaCompat.isMcaVillager(outcome);
+        boolean isHostile = McaCompat.isHostileMobCompatPerson(outcome);
+        boolean isVanilla = outcome instanceof net.minecraft.world.entity.npc.Villager;
+        if (!isQualifyingCureOutcome(isMca, isHostile, isVanilla, McaReflect.isAvailable())) {
             return;
         }
+        boolean socialMca = isMca && !isHostile;
         if (CoreIncidentAuthorities.isClaimed(CoreIncidentKind.MCA_VILLAGER_CURE)) {
             return;
         }
@@ -196,7 +203,9 @@ public final class ReputationDeedEvents {
         if (!ReputationGameplayEvents.isRealPlayer(player)) {
             return;
         }
-        Optional<CommunityKey> maybeCommunity = CommunityResolver.resolve(outcome);
+        Optional<CommunityKey> maybeCommunity = socialMca
+                ? CommunityResolver.resolve(outcome)
+                : CommunityResolver.resolveNearest(level, outcome.blockPosition());
         if (maybeCommunity.isEmpty()) {
             return;
         }
@@ -204,22 +213,44 @@ public final class ReputationDeedEvents {
         MinecraftServer server = level.getServer();
         long gameTime = server.overworld().getGameTime();
 
-        Set<UUID> witnesses = WitnessResolver.resolve(level, outcome.position(), player, outcome, true);
+        Set<UUID> witnesses = WitnessResolver.resolve(level, outcome.position(), player,
+                socialMca ? outcome : null, socialMca);
+        UUID outcomeId = CanonicalActorIds.of(outcome);
+        UUID dedupeTargetId = socialMca ? outcomeId : zombie.getUUID();
+        String outcomeName = socialMca
+                ? McaCompat.villagerName(outcome).orElse("")
+                : (outcome.hasCustomName() ? outcome.getCustomName().getString() : "");
 
         ReputationRequest request = ReputationRequest
                 .builder(server, player.getUUID(), community, BuiltinIncidents.VILLAGER_CURED,
                         BuiltinIncidents.SOURCE_CORE)
                 // No time component at all: one villager can only be brought back once by one player,
-                // so the pair is the whole identity of the deed.
-                .dedupeKey(DeedKeys.cure(player.getUUID(), outcome.getUUID()))
-                .subject(IncidentSubject.villager(outcome.getUUID(),
-                        McaCompat.villagerName(outcome).orElse(""), "beneficiary"))
+                // so the pair is the whole identity of the deed. For vanilla ZombieVillagers cured
+                // before MCA's SpawnQueue converts the outcome (MR-009), keying on the zombie's UUID
+                // guarantees idempotency even if SpawnQueue replaces the villager entity ticks later.
+                .dedupeKey(DeedKeys.cure(player.getUUID(), dedupeTargetId))
+                .subject(IncidentSubject.villager(outcomeId, outcomeName, "beneficiary"))
                 .witnesses(witnesses)
                 .gameTime(gameTime)
                 .build();
 
         ReputationService.record(request);
         ReputationGameplayEvents.cacheMetadata(level, player.getUUID(), community, gameTime);
+    }
+
+    /**
+     * Accepts a living social MCA villager outcome, or a vanilla {@code Villager} cured from a
+     * {@code ZombieVillager} before MCA 7.8.5's {@code SpawnQueue} converts it (MR-009).
+     */
+    static boolean isQualifyingCureOutcome(boolean isMcaVillager, boolean isHostileMobCompat,
+                                           boolean isVanillaVillager, boolean mcaAvailable) {
+        if (isHostileMobCompat) {
+            return false;
+        }
+        if (isMcaVillager) {
+            return true;
+        }
+        return isVanillaVillager && mcaAvailable;
     }
 
     /** Vanilla's record of who started the cure, read from the zombie's own saved data. */

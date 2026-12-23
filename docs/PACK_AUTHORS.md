@@ -238,7 +238,7 @@ Path: `data/mypack/mcareputation/credit_policies/escort_work.json`
 
 ### `mcareputation:standing` Loot Condition / Predicate
 
-Works in loot tables, item modifiers, and `data/<ns>/predicates/*.json`:
+Works in loot tables, item modifiers, and `data/<ns>/predicates/*.json` (`data/<ns>/predicate/*.json` on `1.21.1`):
 
 ```json
 {
@@ -259,7 +259,7 @@ Works in loot tables, item modifiers, and `data/<ns>/predicates/*.json`:
 
 ### `mcareputation:tier_reached` Advancement Trigger
 
-Path: `data/mypack/advancements/made_friend.json`
+Path: `data/mypack/advancements/made_friend.json` *(on `1.21.1`, use `data/mypack/advancement/made_friend.json` and `"icon": { "id": "minecraft:emerald" }`)*
 
 ```json
 {

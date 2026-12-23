@@ -5,6 +5,7 @@ import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.api.ReceiptOutcome;
 import dev.otectus.mcareputation.api.StandingBaseline;
 import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.credit.CreditDecision;
 import dev.otectus.mcareputation.incident.IncidentDefinition;
 import dev.otectus.mcareputation.incident.IncidentRecord;
@@ -27,11 +28,13 @@ import net.minecraft.world.level.saveddata.SavedData;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.io.File;
@@ -74,6 +77,16 @@ public final class ReputationSavedData extends SavedData {
     public static final int ENRICHMENT_PLAYER_BUDGET = 8;
 
     private final Map<UUID, PlayerReputationRecord> players = new LinkedHashMap<>();
+    /**
+     * Non-persisted O(1) display-name fallback index populated on load and metadata updates (MR-013).
+     * Never serialized: keeps save format 4 bytes untouched while replacing O(P) player scans.
+     */
+    private final Map<CommunityKey, CommunityMetadata> communityMetadataIndex = new HashMap<>();
+    /**
+     * Retired village keys consolidated into surviving merged villages (MR-003). Written only when
+     * non-empty, so saves with no merged communities stay byte-identical to format 4 fixtures.
+     */
+    private final Map<CommunityKey, CommunityKey> mergedCommunityAliases = new TreeMap<>();
     /**
      * Communities whose scores decay never touches. Ordered so the saved list is stable between
      * writes, which keeps a diff of two saves readable.
@@ -177,7 +190,73 @@ public final class ReputationSavedData extends SavedData {
 
     /** The player's record, creating an empty one. Use only on paths that are about to write. */
     public PlayerReputationRecord getOrCreatePlayer(UUID playerId) {
-        return players.computeIfAbsent(playerId, PlayerReputationRecord::new);
+        return players.computeIfAbsent(playerId, id -> {
+            PlayerReputationRecord record = new PlayerReputationRecord(id);
+            record.attachMetadataSink(this::indexCommunityMetadata);
+            return record;
+        });
+    }
+
+    /** Records a non-empty community name in the O(1) fallback index (MR-013). */
+    public void indexCommunityMetadata(CommunityKey key, CommunityMetadata metadata) {
+        if (key == null || metadata == null || !metadata.hasName()) {
+            return;
+        }
+        communityMetadataIndex.merge(key, metadata, (existing, incoming) ->
+                incoming.lastResolvedGameTime() >= existing.lastResolvedGameTime()
+                        ? existing.refreshed(incoming.name(), incoming.center(), incoming.lastResolvedGameTime())
+                        : existing);
+    }
+
+    /** O(1) fallback lookup for a dissolved or unnamed community's cached presentation metadata (MR-013). */
+    public Optional<CommunityMetadata> indexedCommunityMetadata(CommunityKey key) {
+        return key == null ? Optional.empty() : Optional.ofNullable(communityMetadataIndex.get(key));
+    }
+
+    /**
+     * Records that {@code from} was merged into {@code into}, flattening transitive chains and
+     * preventing cycles (MR-003).
+     */
+    public boolean recordCommunityAlias(CommunityKey from, CommunityKey into) {
+        if (from == null || into == null || from.equals(into) || !writable()) {
+            return false;
+        }
+        CommunityKey target = resolveCommunityAlias(into);
+        if (target.equals(from)) {
+            return false;
+        }
+        boolean changed = !target.equals(mergedCommunityAliases.put(from, target));
+        for (Map.Entry<CommunityKey, CommunityKey> entry : mergedCommunityAliases.entrySet()) {
+            if (from.equals(entry.getValue()) && !target.equals(entry.getKey())) {
+                entry.setValue(target);
+                changed = true;
+            }
+        }
+        if (changed) {
+            setDirty();
+        }
+        return changed;
+    }
+
+    /** Follows any recorded merge alias chain to the surviving community key (MR-003). */
+    public CommunityKey resolveCommunityAlias(CommunityKey key) {
+        if (key == null || mergedCommunityAliases.isEmpty()) {
+            return key;
+        }
+        CommunityKey current = key;
+        for (int hops = 0; hops < 16; hops++) {
+            CommunityKey next = mergedCommunityAliases.get(current);
+            if (next == null || next.equals(current)) {
+                return current;
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    /** Unmodifiable snapshot of recorded merge aliases. */
+    public Map<CommunityKey, CommunityKey> mergedCommunityAliases() {
+        return Collections.unmodifiableMap(mergedCommunityAliases);
     }
 
     public Collection<PlayerReputationRecord> players() {
@@ -316,6 +395,16 @@ public final class ReputationSavedData extends SavedData {
             decayImmune.forEach(key -> immuneTag.add(key.save()));
             tag.put("decayImmune", immuneTag);
         }
+        if (!mergedCommunityAliases.isEmpty()) {
+            ListTag aliasTag = new ListTag();
+            mergedCommunityAliases.forEach((from, into) -> {
+                CompoundTag entry = new CompoundTag();
+                entry.put("from", from.save());
+                entry.put("into", into.save());
+                aliasTag.add(entry);
+            });
+            tag.put("mergedCommunities", aliasTag);
+        }
         // Format 3. Written only when there is something to say, and written in the same tag as the
         // payloads it describes: setDirty is not a durable commit, so a pass whose progress never
         // reached disk has to be repeatable, and the two must never disagree about what was done.
@@ -374,8 +463,10 @@ public final class ReputationSavedData extends SavedData {
                 continue;
             }
             try {
-                data.players.put(playerId,
-                        PlayerReputationRecord.load(playerId, playerTag.getCompound(key), min, max));
+                PlayerReputationRecord loaded =
+                        PlayerReputationRecord.load(playerId, playerTag.getCompound(key), min, max);
+                loaded.attachMetadataSink(data::indexCommunityMetadata);
+                data.players.put(playerId, loaded);
             } catch (Throwable t) {
                 skipped++;
                 McaReputation.LOGGER.warn("[MCA: Reputation] quarantining unreadable record for player {}",
@@ -387,6 +478,16 @@ public final class ReputationSavedData extends SavedData {
         if (tag.contains("decayImmune")) {
             for (Tag entry : tag.getList("decayImmune", Tag.TAG_COMPOUND)) {
                 CommunityKey.load((CompoundTag) entry).ifPresent(data.decayImmune::add);
+            }
+        }
+        if (tag.contains("mergedCommunities")) {
+            for (Tag entry : tag.getList("mergedCommunities", Tag.TAG_COMPOUND)) {
+                CompoundTag compound = (CompoundTag) entry;
+                Optional<CommunityKey> from = CommunityKey.load(compound.getCompound("from"));
+                Optional<CommunityKey> into = CommunityKey.load(compound.getCompound("into"));
+                if (from.isPresent() && into.isPresent() && !from.get().equals(into.get())) {
+                    data.mergedCommunityAliases.put(from.get(), into.get());
+                }
             }
         }
         data.profileMigration = ProfileMigrationState.load(tag.getCompound("profileMigration"));

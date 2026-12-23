@@ -32,6 +32,7 @@ import dev.otectus.mcareputation.api.event.ReputationProfileChangedEvent;
 import dev.otectus.mcareputation.api.event.ReputationTierChangedEvent;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.community.CommunityMetadata;
+import dev.otectus.mcareputation.community.CommunityResolver;
 import dev.otectus.mcareputation.credit.CreditDecision;
 import dev.otectus.mcareputation.credit.CreditPolicy;
 import dev.otectus.mcareputation.credit.CreditResolver;
@@ -1988,6 +1989,8 @@ public final class ReputationService {
         if (playerId == null || community == null || villagerId == null) {
             return Optional.empty();
         }
+        // MR-007: every live read reconciles through the publishing gate before reading contributions.
+        reconcileCommunityWith(ctx, playerId, community, gameTime);
         Optional<PlayerReputationRecord> maybePlayer = ctx.data().player(playerId);
         if (maybePlayer.isEmpty()) {
             return Optional.empty();
@@ -2027,6 +2030,49 @@ public final class ReputationService {
                     incident.supersededBy(), incident.status() == IncidentStatus.DISPROVEN, candidate));
         }
         return Optional.empty();
+    }
+
+    /**
+     * Reconciles {@code community} through the publishing gate and formats a single incident as a
+     * gossip candidate (MR-007).
+     */
+    public static Optional<ExternalGossipCandidate> gossipCandidate(MinecraftServer server, UUID playerId,
+                                                                    CommunityKey community, UUID incidentId,
+                                                                    String playerName, long gameTime) {
+        if (server == null || playerId == null || community == null || incidentId == null) {
+            return Optional.empty();
+        }
+        return gossipCandidateWith(ServiceContext.of(server), playerId, community, incidentId,
+                playerName, gameTime);
+    }
+
+    static Optional<ExternalGossipCandidate> gossipCandidateWith(ServiceContext ctx, UUID playerId,
+                                                                 CommunityKey community, UUID incidentId,
+                                                                 String playerName, long gameTime) {
+        if (playerId == null || community == null || incidentId == null) {
+            return Optional.empty();
+        }
+        // MR-007: reconcile through the publishing gate before reading currentContribution().
+        reconcileCommunityWith(ctx, playerId, community, gameTime);
+        return incidentWith(ctx, playerId, community, incidentId)
+                .flatMap(record -> {
+                    IncidentDefinition definition = IncidentRegistry.getOrUnknown(record.type());
+                    if (record.isSuperseded() || !definition.gossip().isTellable()) {
+                        return Optional.empty();
+                    }
+                    CommunityMetadata metadata = communityMetadataWith(ctx, playerId, community, gameTime);
+                    return Optional.of(new ExternalGossipCandidate(
+                            record.id(),
+                            record.type(),
+                            record.createdGameTime(),
+                            record.ageTicks(gameTime),
+                            community.asString(),
+                            metadata.name(),
+                            definition.gossip().tone().orElse(""),
+                            definition.gossip().phrase().orElse(""),
+                            IncidentDisplay.gossipArguments(definition, record, playerName),
+                            record.currentContribution()));
+                });
     }
 
     // ------------------------------------------------------------------
@@ -2392,21 +2438,20 @@ public final class ReputationService {
                 data.setDirty();
             }
             if (merged.hasName()) {
+                data.indexCommunityMetadata(communityRecord.key(), merged);
                 return merged;
             }
             cached = merged;
         }
         if (cached.hasName()) {
+            data.indexCommunityMetadata(communityRecord.key(), cached);
             return cached;
         }
-        for (PlayerReputationRecord other : data.players()) {
-            Optional<CommunityMetadata> otherMeta = other.community(communityRecord.key())
-                    .map(CommunityReputationRecord::metadata)
-                    .filter(CommunityMetadata::hasName);
-            if (otherMeta.isPresent()) {
-                return cached.refreshed(otherMeta.get().name(), otherMeta.get().center(),
-                        otherMeta.get().lastResolvedGameTime());
-            }
+        // MR-013: O(1) lookup via the store's in-memory metadata index instead of an O(P) player scan.
+        Optional<CommunityMetadata> indexed = data.indexedCommunityMetadata(communityRecord.key());
+        if (indexed.isPresent()) {
+            return cached.refreshed(indexed.get().name(), indexed.get().center(),
+                    indexed.get().lastResolvedGameTime());
         }
         return cached;
     }
@@ -2441,15 +2486,13 @@ public final class ReputationService {
                 ? ctx.resolveMetadata(community, gameTime)
                 : CommunityMetadata.EMPTY;
         if (live.hasName()) {
+            data.indexCommunityMetadata(community, live);
             return live;
         }
-        for (PlayerReputationRecord other : data.players()) {
-            Optional<CommunityMetadata> cached = other.community(community)
-                    .map(CommunityReputationRecord::metadata)
-                    .filter(CommunityMetadata::hasName);
-            if (cached.isPresent()) {
-                return cached.get().refreshed(live.name(), live.center(), live.lastResolvedGameTime());
-            }
+        // MR-013: O(1) fallback lookup instead of scanning every stored player record.
+        Optional<CommunityMetadata> indexed = data.indexedCommunityMetadata(community);
+        if (indexed.isPresent()) {
+            return indexed.get().refreshed(live.name(), live.center(), live.lastResolvedGameTime());
         }
         return live;
     }
@@ -2542,6 +2585,201 @@ public final class ReputationService {
         ReputationSavedData data = ctx.data();
         return ReconciliationService.reconcilePlayer(ctx.policy(), data, playerId, gameTime,
                 (community, outcome) -> publishReconcile(ctx, playerId, community, outcome));
+    }
+
+    // ------------------------------------------------------------------
+    // Village merge consolidation (MR-003)
+    // ------------------------------------------------------------------
+
+    /** Outcome of consolidating an absorbed community into its surviving village. */
+    public record MergeSummary(boolean applied, int playersMerged, int incidentsTransferred,
+                               int titlesTransferred, int receiptsRemapped) {
+        public static final MergeSummary NOOP = new MergeSummary(false, 0, 0, 0, 0);
+    }
+
+    /**
+     * Checks whether {@code key} was absorbed into a surviving MCA village (MCA 7.8.4+
+     * {@code absorbedVillageIds}) and, when confirmed on a readable save, consolidates all stored
+     * records onto the surviving key (MR-003). Fast O(1) no-op when the village still exists.
+     */
+    public static CommunityKey reconcileMergedCommunity(MinecraftServer server, CommunityKey key,
+                                                        long gameTime) {
+        if (server == null || key == null || !server.isSameThread()) {
+            return key;
+        }
+        ReputationSavedData data = ReputationSavedData.get(server);
+        CommunityKey aliased = data.resolveCommunityAlias(key);
+        if (!aliased.equals(key)) {
+            if (data.writable()) {
+                mergeCommunities(server, key, aliased, gameTime);
+            }
+            return aliased;
+        }
+        Optional<net.minecraft.server.level.ServerLevel> maybeLevel = CommunityResolver.levelOf(server, key);
+        if (maybeLevel.isEmpty()) {
+            return key;
+        }
+        net.minecraft.server.level.ServerLevel level = maybeLevel.get();
+        if (dev.otectus.mcareputation.compat.McaCompat.villageExists(level, key.villageId())
+                || dev.otectus.mcareputation.compat.McaCompat.hasUnreadableSavedData(level)) {
+            return key;
+        }
+        OptionalInt surviving = dev.otectus.mcareputation.compat.McaCompat
+                .resolveSurvivingVillageId(level, key.villageId());
+        if (surviving.isEmpty() || surviving.getAsInt() == key.villageId()) {
+            return key;
+        }
+        Optional<CommunityKey> target = CommunityKey.of(level.dimension(), surviving.getAsInt());
+        if (target.isEmpty()) {
+            return key;
+        }
+        if (data.writable()) {
+            mergeCommunities(server, key, target.get(), gameTime);
+        }
+        return target.get();
+    }
+
+    /** Consolidates all player records, incidents, titles, and receipts from {@code from} into {@code into}. */
+    public static MergeSummary mergeCommunities(MinecraftServer server, CommunityKey from,
+                                                CommunityKey into, long gameTime) {
+        if (server == null || from == null || into == null) {
+            return MergeSummary.NOOP;
+        }
+        return mergeCommunitiesWith(ServiceContext.of(server), from, into, gameTime);
+    }
+
+    static MergeSummary mergeCommunitiesWith(ServiceContext ctx, CommunityKey from,
+                                             CommunityKey into, long gameTime) {
+        if (ctx == null || !ctx.isServerThread() || from == null || into == null) {
+            return MergeSummary.NOOP;
+        }
+        ReputationSavedData data = ctx.data();
+        if (!data.writable()) {
+            return MergeSummary.NOOP;
+        }
+        CommunityKey targetKey = data.resolveCommunityAlias(into);
+        if (from.equals(targetKey)) {
+            return MergeSummary.NOOP;
+        }
+        ReputationPolicy policy = ctx.policy();
+        int minScore = policy.minimumScore();
+        int maxScore = policy.maximumScore();
+
+        int playersMerged = 0;
+        int incidentsTransferred = 0;
+        int titlesTransferred = 0;
+        int receiptsRemapped = 0;
+        boolean aliasRecorded = data.recordCommunityAlias(from, targetKey);
+        boolean immuneTransferred = false;
+        if (data.isDecayImmune(from)) {
+            data.setDecayImmune(from, false);
+            data.setDecayImmune(targetKey, true);
+            immuneTransferred = true;
+        }
+
+        record MergedPlayerOutcome(UUID playerId, CommunityReputationRecord target, int oldScore,
+                                   int newScore, TierOutcome tier) {
+        }
+        List<MergedPlayerOutcome> outcomes = new ArrayList<>();
+
+        for (PlayerReputationRecord playerRecord : List.copyOf(data.players())) {
+            UUID playerId = playerRecord.playerId();
+            receiptsRemapped += playerRecord.remapReceipts(from, targetKey);
+            Optional<CommunityReputationRecord> maybeSource = playerRecord.community(from);
+            if (maybeSource.isEmpty()) {
+                continue;
+            }
+            // Reconcile both records before consolidation so decay is current.
+            publishReconcile(ctx, playerId, from, ReconciliationService.reconcile(ctx, data,
+                    playerId, from, gameTime, ChangeCause.DECAY, ReconciliationService.Intent.MUTATE));
+            if (playerRecord.community(targetKey).isPresent()) {
+                publishReconcile(ctx, playerId, targetKey, ReconciliationService.reconcile(ctx, data,
+                        playerId, targetKey, gameTime, ChangeCause.DECAY, ReconciliationService.Intent.MUTATE));
+            }
+            CommunityReputationRecord source = playerRecord.community(from).orElse(null);
+            if (source == null) {
+                continue;
+            }
+            CommunityReputationRecord target = playerRecord.getOrCreate(targetKey);
+            int oldScore = target.score();
+
+            if (source.baseline() != 0) {
+                target.addBaseline(source.baseline(), minScore, maxScore);
+            }
+            for (IncidentRecord incident : source.incidents()) {
+                if (target.incident(incident.id()).isEmpty()) {
+                    target.addIncident(incident.forMergedCommunity(targetKey));
+                    incidentsTransferred++;
+                }
+            }
+            for (ResourceLocation title : source.titles()) {
+                if (target.grantTitle(title)) {
+                    titlesTransferred++;
+                }
+            }
+            for (Map.Entry<ResourceLocation, String> entry : source.allTierHighWater().entrySet()) {
+                ResourceLocation ladderId = entry.getKey();
+                String sourceTierId = entry.getValue();
+                ReputationTierSet ladder = ReputationTiers.getOrDefault(ladderId);
+                Optional<String> existingTier = target.tierHighWater(ladderId);
+                if (existingTier.isEmpty() || tierThreshold(ladder, sourceTierId)
+                        > tierThreshold(ladder, existingTier.get())) {
+                    target.setTierHighWater(ladderId, sourceTierId);
+                }
+            }
+            target.creditTrackers().mergeFrom(source.creditTrackers(), gameTime);
+            if (!target.metadata().hasName() && source.metadata().hasName()) {
+                target.setMetadata(target.metadata().refreshed(source.metadata().name(),
+                        source.metadata().center(), source.metadata().lastResolvedGameTime()));
+            }
+            applyLiveMetadata(target, ctx.resolveMetadata(targetKey, gameTime));
+
+            playerRecord.removeCommunity(from);
+            target.recomputeScore(minScore, maxScore);
+            target.bumpRevision();
+            target.bumpProfileRevision();
+            playerRecord.rebuildDedupeIndex();
+
+            int newScore = target.score();
+            @Nullable ServerPlayer online = ctx.onlinePlayer(playerId);
+            TierOutcome tier = applyTierTransition(ctx, playerRecord, target, online,
+                    oldScore, newScore, gameTime, policy.tierTitlesEnabled());
+            outcomes.add(new MergedPlayerOutcome(playerId, target, oldScore, newScore, tier));
+            playersMerged++;
+        }
+
+        boolean mutated = aliasRecorded || immuneTransferred || playersMerged > 0 || receiptsRemapped > 0;
+        if (mutated) {
+            data.setDirty();
+        }
+        for (MergedPlayerOutcome outcome : outcomes) {
+            @Nullable ServerPlayer online = ctx.onlinePlayer(outcome.playerId());
+            publishStandingChange(ctx,
+                    standingChange(outcome.playerId(), outcome.target(), outcome.oldScore(),
+                            outcome.newScore(), outcome.tier(), ChangeCause.MIGRATION, false),
+                    outcome.target(), online, outcome.tier(), null, null, null,
+                    BuiltinIncidents.SOURCE_MIGRATION);
+        }
+        if (playersMerged > 0 || receiptsRemapped > 0) {
+            McaReputation.LOGGER.info("[MCA: Reputation] merged absorbed community {} into {}: "
+                            + "{} player(s), {} incident(s), {} title(s), {} receipt(s)",
+                    from.asString(), targetKey.asString(), playersMerged, incidentsTransferred,
+                    titlesTransferred, receiptsRemapped);
+        }
+        return new MergeSummary(mutated, playersMerged, incidentsTransferred, titlesTransferred,
+                receiptsRemapped);
+    }
+
+    private static int tierThreshold(ReputationTierSet ladder, String tierId) {
+        if (ladder == null || tierId == null) {
+            return Integer.MIN_VALUE;
+        }
+        for (ReputationTier tier : ladder.tiers()) {
+            if (tierId.equals(tier.id())) {
+                return tier.threshold();
+            }
+        }
+        return Integer.MIN_VALUE;
     }
 
     // ------------------------------------------------------------------

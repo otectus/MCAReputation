@@ -23,6 +23,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import javax.annotation.Nullable;
+import dev.otectus.mcareputation.community.CommunityMetadata;
 
 /**
  * Everything the server remembers about one player's public life (spec §13.3).
@@ -58,6 +61,8 @@ public final class PlayerReputationRecord {
     private final OperationReceipts receipts = new OperationReceipts();
 
     private String lastKnownName = "";
+    @Nullable
+    private BiConsumer<CommunityKey, CommunityMetadata> metadataSink;
 
     /**
      * How many times this player's title set has changed (§6 "Title synchronization"). Persisted, or a
@@ -124,8 +129,25 @@ public final class PlayerReputationRecord {
             evictLeastInteresting();
         }
         CommunityReputationRecord created = new CommunityReputationRecord(key);
+        if (metadataSink != null) {
+            created.attachMetadataSink(metadataSink);
+        }
         communities.put(key, created);
         return created;
+    }
+
+    /** Removes a community record after consolidating it into a surviving merged community (MR-003). */
+    public Optional<CommunityReputationRecord> removeCommunity(CommunityKey key) {
+        return key == null ? Optional.empty() : Optional.ofNullable(communities.remove(key));
+    }
+
+    void attachMetadataSink(@Nullable BiConsumer<CommunityKey, CommunityMetadata> sink) {
+        this.metadataSink = sink;
+        if (sink != null) {
+            for (CommunityReputationRecord community : communities.values()) {
+                community.attachMetadataSink(sink);
+            }
+        }
     }
 
     /**
@@ -328,6 +350,11 @@ public final class PlayerReputationRecord {
         return receipts.prune(now, retentionTicks, receipt -> receipt.incidentId()
                 .flatMap(id -> community(receipt.community()).flatMap(record -> record.incident(id)))
                 .isPresent());
+    }
+
+    /** Re-keys operation receipts after an absorbed community merges into {@code into} (MR-003). */
+    public int remapReceipts(CommunityKey from, CommunityKey into) {
+        return receipts.remapCommunity(from, into);
     }
 
     // --- repeat credit ------------------------------------------------------

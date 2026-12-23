@@ -53,7 +53,7 @@ MCA: Reputation watches a narrow, reliable set of physical events rather than fa
 | Incident ID | Trigger | Default Delta | Visibility | Decay Policy | Special Rules |
 |---|---|---:|---|---|---|
 | `villager_assaulted` | Harming an MCA villager (`>= 1.0` damage after armour) | `-8` | `witnessed` | 2/day after 2 days (`48,000` ticks) | Coalesced within `200` ticks (one deed per beating); **self-defense** (`0.25x` = `-2`) if the villager hit you within `100` ticks |
-| `villager_killed` | Killing an MCA villager | `-40` | `witnessed` | None (permanent) | **Supersedes** a recent assault within `200` ticks so total is `-40`, not `-48`. Pinned against pruning; kept even if unwitnessed |
+| `villager_killed` | Killing an MCA villager | `-40` | `witnessed` | None (permanent) | **Supersedes** a recent assault within `200` ticks so total is `-40`, not `-48`. Not pinned against pruning (`"pinned": false`); kept even if unwitnessed |
 | `villager_rescued` | Killing a hostile mob targeting an MCA villager or having struck one within `100` ticks | `+6` | `witnessed` | 2/day after 2 days (`48,000` ticks) | Requires mob within witness radius of villager; coalesced per villager per `6,000`-tick bucket (`rescueCoalesceTicks`) |
 | `villager_cured` | Curing a zombie villager into an MCA villager | `+15` | `witnessed` | None | Credited to `ConversionPlayer` if online when cure finishes; kept even unwitnessed; deduped once per `(player, villager)` |
 | `raid_repelled` | Receiving **Hero of the Village** on raid victory | `+20` | `village` | 1/day after 14 days (`336,000` ticks) | Deduped per raid ID so effect refreshes do not double-credit |

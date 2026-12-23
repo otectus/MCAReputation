@@ -170,6 +170,35 @@ public final class OperationReceipts {
         lastEvictedOccurrence = Math.max(lastEvictedOccurrence, receipt.occurredGameTime());
     }
 
+    /**
+     * Re-keys receipts belonging to an absorbed community onto its surviving merged community without
+     * losing idempotency (MR-003). Existing receipts on {@code into} win on key collision.
+     */
+    public int remapCommunity(CommunityKey from, CommunityKey into) {
+        if (from == null || into == null || from.equals(into) || receipts.isEmpty()) {
+            return 0;
+        }
+        List<OperationReceipt> toRemap = new ArrayList<>();
+        for (OperationReceipt receipt : receipts.values()) {
+            if (from.equals(receipt.community())) {
+                toRemap.add(receipt);
+            }
+        }
+        int remapped = 0;
+        for (OperationReceipt receipt : toRemap) {
+            receipts.remove(storageKey(receipt.producerNamespace(), from, receipt.operationKey()));
+            String targetKey = storageKey(receipt.producerNamespace(), into, receipt.operationKey());
+            if (!receipts.containsKey(targetKey)) {
+                receipts.put(targetKey, new OperationReceipt(
+                        receipt.producerNamespace(), receipt.player(), into,
+                        receipt.operationKey(), receipt.outcome(), receipt.incidentId(),
+                        receipt.occurredGameTime(), receipt.recordedGameTime()));
+                remapped++;
+            }
+        }
+        return remapped;
+    }
+
     // --- persistence --------------------------------------------------------
 
     public ListTag save() {

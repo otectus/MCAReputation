@@ -12,9 +12,9 @@ Drop the mod jar into `mods/` alongside **MCA Reborn** on both the client and th
 
 | Version | Loader | Mod Version | Java | Required Dependencies | Client / Server |
 |---|---|---|---|---|---|
-| **1.20.1** | Forge `47.4.10+` (`[47,)`) | `0.6.6` | Java 17 | MCA Reborn `7.6 – 7.7` (`[7.6,8)`) | Required on both |
-| **1.21.1** | NeoForge `21.1.249+` (`[21.1.249,21.2)`) | `0.6.6` | Java 21 | MCA Reborn `7.7.x` (`[7.7,8)`) | Required on both |
-| **26.2** | Fabric Loader `>=0.19.5` | `0.5.0` | Java 25 | Fabric API, Forge Config API Port `>=26.2.1`, MCA Reborn `>=8.1.11` | Required on both |
+| **1.20.1** | Forge `47.4.10+` (`[47,)`) | `0.7.3` | Java 17 | MCA Reborn `7.6 – 7.7` (`[7.6,8)`) | Required on both |
+| **1.21.1** | NeoForge `21.1.249+` (`[21.1.249,21.2)`) | `0.7.3` | Java 21 | MCA Reborn `7.7 – 7.8` (`[7.7,8)`) | Required on both |
+| **26.2** *(in-repo Fabric port)* | Fabric Loader `>=0.19.5` | `0.5.0` | Java 25 | Fabric API, Forge Config API Port `>=26.2.1`, MCA Reborn `>=8.1.11` | Required on both |
 
 - **Architectury API is not required by MCA: Reputation** on 1.20.1 Forge or 1.21.1 NeoForge. Only install Architectury if your chosen MCA Reborn 7.6 build asks for it; MCA 7.7+ does not.
 - **Languages included:** English (`en_us`), Spanish (`es_es`), and Simplified Chinese (`zh_cn`).
@@ -52,6 +52,8 @@ Drop the mod jar into `mods/` alongside **MCA Reborn** on both the client and th
 
 ### Reading the Standing screen
 
+![Village Standing dialog showing Chillmire Friend (95) rank, tier progress bar, and advancement toast](/screenshots/docs/mca-reputation/community-standing-screen.webp "Track exact village tier thresholds and notable community deeds through the Standing window.")
+
 1. **Header:** Shows the village name (and dimension if outside the Overworld), your current tier and score, a one-line description of what that tier means, a progress bar toward the next tier, and any village or global titles you hold.
 2. **Villager Opinion (when opened from a villager):** Displays what *that specific villager* personally thinks of you and how they know — *from what you did to them*, *from what they saw themselves*, *from what they have heard*, or *having heard nothing at all*.
 3. **Public Profile lines (0.6.0+):** Shows how widely known you are in that village (`Known here: ...`) and up to three dominant traits (`Known for: ...`), plus what the villager in front of you knows you for. Click **Details** in the footer to expand up to 8 traits and their supporting/opposing deed counts.
@@ -68,6 +70,8 @@ Server owners can enable two always-on standing displays in `[visibility]` (`con
 ---
 
 ## First 10 Minutes Walkthrough
+
+![Village Standing dossier accessed from the Conversations social journal displaying reputation tiers](/screenshots/docs/mca-reputation/social-journal-standing-view.webp "Standing overview integrated directly inside MCA: Conversations showing village trust and history.")
 
 1. **Locate an MCA village:** Walk into an MCA village and open MCA's interaction menu on any villager. Click **Standing** in the bottom-left corner. Since you have not acted publicly here yet, you begin as **Stranger** (`0`) and **Unknown** (`0`).
 2. **Watch how witnesses work:** Public physical deeds depend on nearby villagers with line of sight. Try defending a villager under attack by a zombie or skeleton — killing a hostile mob targeting or recently striking an MCA villager records **Saved \<Villager\>** (`+6` standing) for anyone watching.

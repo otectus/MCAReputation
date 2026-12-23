@@ -1055,6 +1055,35 @@ public final class IncidentRecord {
         return Optional.of(record);
     }
 
+    /**
+     * Re-homes this record onto a surviving merged community while keeping every identity, clock,
+     * contribution, supersession link, witness set, context, and frozen profile payload intact (MR-003).
+     */
+    public IncidentRecord forMergedCommunity(CommunityKey targetCommunity) {
+        if (targetCommunity == null || targetCommunity.equals(this.community)) {
+            return this;
+        }
+        IncidentRecord copy = new IncidentRecord(id, type, player, targetCommunity,
+                createdGameTime, appliedGameTime, source, dedupeKey,
+                baseDelta, visibility, severity, subjects);
+        copy.witnesses.addAll(this.witnesses);
+        copy.context.putAll(this.context);
+        copy.status = this.status;
+        copy.settledDelta = this.settledDelta;
+        copy.currentContribution = this.currentContribution;
+        copy.updatedGameTime = this.updatedGameTime;
+        copy.decayElapsedTicks = this.decayElapsedTicks;
+        copy.lastReconciledGameTime = this.lastReconciledGameTime;
+        copy.profileElapsedTicks = this.profileElapsedTicks;
+        copy.lastProfileObservedGameTime = this.lastProfileObservedGameTime;
+        copy.profileEvidence = this.profileEvidence;
+        copy.pinned = this.pinned;
+        copy.superseded = this.superseded;
+        copy.supersededBy = this.supersededBy;
+        copy.storyRevision = this.storyRevision;
+        return copy;
+    }
+
     @Override
     public String toString() {
         return "IncidentRecord[" + type + " " + id + " player=" + player + " community=" + community

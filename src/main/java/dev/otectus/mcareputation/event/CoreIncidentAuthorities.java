@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Registry of {@link CoreIncidentAuthority} claims, and the one place they are consulted (§20, §25.1).
  *
  * <p>Empty on a standalone install, which is the case that has to stay free: {@link #isClaimed} is
- * called from inside {@code LivingHurtEvent}, which fires for every point of damage dealt anywhere in
+ * called from inside {@code LivingDamageEvent}, which fires for every point of damage dealt anywhere in
  * the world. With no companion installed the whole question costs one {@code isEmpty()} on a list that
  * is never written to, and the JIT folds it away.
  *
@@ -71,7 +71,7 @@ public final class CoreIncidentAuthorities {
      * (§16.3).
      *
      * <p>Answered at registration rather than on the hot path: {@link #isClaimed} runs inside
-     * {@code LivingHurtEvent}, which fires for every point of damage dealt anywhere in the world, and
+     * {@code LivingDamageEvent}, which fires for every point of damage dealt anywhere in the world, and
      * a duplicate-detection pass there would cost every server the check to tell two companions apart
      * on the servers that have both. An authority that declares nothing is compared on the kinds the
      * undeclared-authority policy could still trust it with, which is the widest set it can end up

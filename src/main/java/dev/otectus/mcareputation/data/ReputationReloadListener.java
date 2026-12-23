@@ -131,7 +131,7 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
         // §9.6: the new schema rejects duplicate JSON keys instead of taking the last value. The
         // pre-existing directories above keep Gson's behaviour, because tightening them would start
         // rejecting packs that load today.
-        loadStrict(resourceManager, FACETS, FacetDefinition.CODEC, problems, facets::put);
+        loadStrictFacets(resourceManager, FACETS, problems, facets::put);
         loadStrict(resourceManager, RECOGNITION_TIERS, RecognitionTierSet.CODEC, problems,
                 recognitionLadders::put);
         loadStrict(resourceManager, INCIDENT_PROFILES, IncidentProfileDefinition.CODEC, problems,
@@ -270,6 +270,44 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
                                        List<ReputationContentValidator.Problem> problems,
                                        BiConsumer<ResourceLocation, T> sink) {
         load(resourceManager, directory, codec, problems, sink, true);
+    }
+
+    /**
+     * Strict facet loader that also warns on retired MCA 7.6 personality override keys before
+     * {@link FacetDefinition#CODEC} aliases them to their canonical MCA 7.7+ names (MR-006).
+     */
+    private static void loadStrictFacets(ResourceManager resourceManager, String directory,
+                                         List<ReputationContentValidator.Problem> problems,
+                                         BiConsumer<ResourceLocation, FacetDefinition> sink) {
+        for (Map.Entry<ResourceLocation, Resource> entry
+                : resourceManager.listResources(directory, path -> path.getPath().endsWith(".json")).entrySet()) {
+            ResourceLocation file = entry.getKey();
+            ResourceLocation id = toDefinitionId(file, directory);
+            if (id == null) {
+                problems.add(ReputationContentValidator.Problem.error("could not derive an id from " + file));
+                continue;
+            }
+            try (BufferedReader reader = entry.getValue().openAsReader()) {
+                DataResult<JsonElement> json = StrictJson.parse(reader);
+                json.result().ifPresent(element -> {
+                    if (element.isJsonObject()) {
+                        JsonElement overrides = element.getAsJsonObject().get("personality_overrides");
+                        if (overrides != null && overrides.isJsonObject()) {
+                            ReputationContentValidator.warnLegacyPersonalityAliases(
+                                    id, overrides.getAsJsonObject().keySet(), problems);
+                        }
+                    }
+                });
+                DataResult<FacetDefinition> parsed = json.flatMap(element ->
+                        FacetDefinition.CODEC.parse(JsonOps.INSTANCE, element));
+                parsed.resultOrPartial(error -> problems.add(
+                                ReputationContentValidator.Problem.error(file + ": " + error)))
+                        .ifPresent(value -> sink.accept(id, value));
+            } catch (Throwable t) {
+                problems.add(ReputationContentValidator.Problem.error(
+                        file + ": " + t.getClass().getSimpleName() + " " + t.getMessage()));
+            }
+        }
     }
 
     private static <T> void load(ResourceManager resourceManager, String directory, Codec<T> codec,

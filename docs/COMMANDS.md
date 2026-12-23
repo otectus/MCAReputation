@@ -22,6 +22,8 @@ Every `<community>` argument accepts either:
 
 Players can inspect their own standing and loaded tier ladders without operator permissions. Passing `[player]` requires **permission 2**.
 
+![Chat printout of /mcareputation get and /mcareputation tiers displaying all nine standing levels from Infamous to Revered](/screenshots/docs/mca-reputation/reputation-tiers-command.webp "Inspect current village standing and full ladder thresholds using /mcareputation get and tiers.")
+
 | Command | Permission | Arguments & Defaults | Effect |
 |---|---|---|---|
 | `/mcarep get [community]` | `0` | `community`: defaults to `here` | Prints your score, tier name, and recorded deed count in that village. Returns the score. |
@@ -85,4 +87,4 @@ All `/mcareputation debug ...` commands require permission level **2**. Except f
 | `/mcarep debug credit <player> <community>` | `player`, `community` | Non-consuming peek at repeat-credit group and subject trackers, overflow status, next ordinal, next basis-point percentage, and window end tick. *(0.6.0+)* |
 | `/mcarep debug profileincident <player> <community> <incident>` | `player`, `community`, `incident` UUID | Prints one deed's frozen profile payload channel by channel (`authored`, `credited`, `current`, settlement status, lifetime, decay step, repeat-credit group/role ordinals, and supersession info). *(0.6.0+)* |
 | `/mcarep debug profilemigration [run <budget>]` | Optional `run <1–256>` | Shows legacy profile enrichment coverage, quarantined profile payloads, read-only state, and save format. With `run <budget>`, immediately enriches up to `<budget>` pending player records. *(0.6.0+)* |
-| `/mcarep debug integrations` *(1.21.1 NeoForge only)* | — | Prints live `[integration]` config flags (`quests`, `conversations`, `crime`, `kingdoms`, `corpses`, `townstead`). |
+| `/mcarep debug integrations` | — | Prints API version, live `[integration]` config flags (`quests`, `conversations`, `crime`, `kingdoms`, `corpses`, `townstead`), and core-incident authority claims. |

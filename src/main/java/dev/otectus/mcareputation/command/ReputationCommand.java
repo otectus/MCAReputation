@@ -16,6 +16,7 @@ import com.mojang.serialization.JsonOps;
 import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.McaReputationConfig;
 import dev.otectus.mcareputation.api.CoreIncidentExemptions;
+import dev.otectus.mcareputation.api.CoreIncidentKind;
 import dev.otectus.mcareputation.api.ImportResult;
 import dev.otectus.mcareputation.api.McaReputationApi;
 import dev.otectus.mcareputation.api.profile.FacetValue;
@@ -189,6 +190,7 @@ public final class ReputationCommand {
                 .then(buildExport())
                 .then(buildTop())
                 .then(buildCommunity())
+                .then(buildMerge())
                 .then(buildValidate())
                 .then(buildReload())
                 .then(buildMigrate())
@@ -924,6 +926,43 @@ public final class ReputationCommand {
         return decayOn ? 1 : 0;
     }
 
+    private static LiteralArgumentBuilder<CommandSourceStack> buildMerge() {
+        return Commands.literal("merge")
+                .requires(source -> source.hasPermission(3))
+                .then(Commands.argument("from", CommunityArgument.community())
+                        .suggests(COMMUNITY_SUGGESTIONS)
+                        .then(Commands.argument("into", CommunityArgument.community())
+                                .suggests(COMMUNITY_SUGGESTIONS)
+                                .executes(ctx -> mergeCommunities(ctx,
+                                        CommunityArgument.getCommunity(ctx, "from"),
+                                        CommunityArgument.getCommunity(ctx, "into")))));
+    }
+
+    private static int mergeCommunities(CommandContext<CommandSourceStack> ctx,
+                                        String rawFrom, String rawInto) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        MinecraftServer server = source.getServer();
+        CommunityKey from = resolveCommunity(ctx, rawFrom);
+        CommunityKey into = resolveCommunity(ctx, rawInto);
+        if (from.equals(into)) {
+            source.sendFailure(Component.literal("Source and target community are identical: " + from.asString()));
+            return 0;
+        }
+        ReputationSavedData data = ReputationSavedData.get(server);
+        if (!data.writable()) {
+            source.sendFailure(Component.literal("Cannot merge communities: saved data is read-only."));
+            return 0;
+        }
+        long gameTime = server.overworld().getGameTime();
+        ReputationService.MergeSummary summary = ReputationService.mergeCommunities(server, from, into, gameTime);
+        source.sendSuccess(() -> Component.literal("Merged " + from.asString() + " -> " + into.asString()
+                + ": " + summary.playersMerged() + " player(s), "
+                + summary.incidentsTransferred() + " incident(s), "
+                + summary.titlesTransferred() + " title(s), "
+                + summary.receiptsRemapped() + " receipt(s)."), true);
+        return summary.playersMerged();
+    }
+
     private static LiteralArgumentBuilder<CommandSourceStack> buildValidate() {
         return Commands.literal("validate")
                 .requires(source -> source.hasPermission(2))
@@ -1109,6 +1148,7 @@ public final class ReputationCommand {
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("community").executes(ReputationCommand::debugCommunity))
                 .then(Commands.literal("witnesses").executes(ReputationCommand::debugWitnesses))
+                .then(Commands.literal("integrations").executes(ReputationCommand::debugIntegrations))
                 .then(Commands.literal("authorities").executes(ReputationCommand::debugAuthorities))
                 .then(Commands.literal("quarantine").executes(ReputationCommand::debugQuarantine))
                 .then(Commands.literal("townstead").executes(ReputationCommand::debugTownstead))
@@ -1175,6 +1215,35 @@ public final class ReputationCommand {
                                         .executes(ctx -> debugStanding(ctx,
                                                 EntityArgument.getPlayer(ctx, "player"),
                                                 CommunityArgument.getCommunity(ctx, "community"))))));
+    }
+
+    /**
+     * Who is currently producing the natively detected deeds, and which companion integrations are
+     * switched on. The first question an operator asks when an attack scores twice, or not at all
+     * (MR-010 parity with NeoForge).
+     */
+    private static int debugIntegrations(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        source.sendSuccess(() -> Component.literal("api version: " + McaReputationApi.getApiVersion()), false);
+        source.sendSuccess(() -> Component.literal("integrations: quests="
+                + McaReputationConfig.questsIntegrationEnabled()
+                + " conversations=" + McaReputationConfig.conversationsIntegrationEnabled()
+                + " crime=" + McaReputationConfig.crimeIntegrationEnabled()
+                + " corpses=" + McaReputationConfig.corpsesIntegrationEnabled()
+                + " kingdoms=" + McaReputationConfig.kingdomsIntegrationEnabled()
+                + " townstead=" + McaReputationConfig.townsteadIntegrationEnabled()), false);
+        List<String> authorities = CoreIncidentAuthorities.registeredNames();
+        source.sendSuccess(() -> Component.literal("core-incident authorities registered: "
+                + authorities.size()), false);
+        authorities.forEach(name -> source.sendSuccess(() ->
+                Component.literal("  " + name).withStyle(ChatFormatting.DARK_GRAY), false));
+        for (CoreIncidentKind kind : CoreIncidentKind.values()) {
+            List<String> claimants = CoreIncidentAuthorities.claimantsOf(kind);
+            source.sendSuccess(() -> Component.literal("  " + kind + " -> "
+                    + (claimants.isEmpty() ? "native detection ON"
+                            : "claimed by " + String.join(", ", claimants) + " (native detection OFF)")), false);
+        }
+        return authorities.size();
     }
 
     /**
@@ -1317,6 +1386,14 @@ public final class ReputationCommand {
                 + (McaReflect.isAvailable() ? "active" : "UNAVAILABLE")
                 + " (root " + McaReflect.root() + ", " + McaReflect.installedMca() + ")")
                 .withStyle(McaReflect.isAvailable() ? ChatFormatting.DARK_GRAY : ChatFormatting.RED), false);
+        CommunityResolver.levelOf(server, community).ifPresent(level -> {
+            if (dev.otectus.mcareputation.compat.McaCompat.hasUnreadableSavedData(level)) {
+                source.sendSuccess(() -> Component.literal("  MCA VillageManager: WARNING unreadable/quarantined "
+                        + "mca_villages.dat in " + level.dimension().location()
+                        + " (village lookups may return empty until restored)")
+                        .withStyle(ChatFormatting.RED), false);
+            }
+        });
         return snapshot.map(ReputationSnapshot::score).orElse(0);
     }
 
@@ -1929,6 +2006,13 @@ public final class ReputationCommand {
         source.sendSuccess(() -> Component.literal("here: "
                 + here.map(CommunityKey::asString).orElse("(none within "
                         + McaReputationConfig.villageSearchRadius() + " blocks)")), false);
+        if (source.getLevel() != null
+                && dev.otectus.mcareputation.compat.McaCompat.hasUnreadableSavedData(source.getLevel())) {
+            source.sendSuccess(() -> Component.literal("WARNING: MCA VillageManager reports unreadable/quarantined "
+                    + "mca_villages.dat in " + source.getLevel().dimension().location()
+                    + "; village lookups may return empty until restored.")
+                    .withStyle(ChatFormatting.RED), false);
+        }
         List<CommunityKey> known = ReputationSavedData.get(server).allKnownCommunities();
         source.sendSuccess(() -> Component.literal("known communities: " + known.size()), false);
         known.stream().limit(30).forEach(key -> source.sendSuccess(() ->

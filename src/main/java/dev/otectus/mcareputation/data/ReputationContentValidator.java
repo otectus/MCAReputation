@@ -347,6 +347,35 @@ public final class ReputationContentValidator {
                         + facet.range().magnitude() + "; the label could never appear"));
                 rejected.add(id);
             }
+            for (String personality : facet.personalityOverrides().keySet()) {
+                if (FacetDefinition.RETIRED_PERSONALITIES.contains(personality)) {
+                    problems.add(Problem.warning("facet " + id + " personality_overrides names retired "
+                            + "MCA 7.6 personality '" + personality + "' (moved out of Personality in MCA 7.7+); "
+                            + "this override will not match MCA 7.7+ villagers"));
+                }
+            }
+        }
+    }
+
+    /**
+     * Warns when raw datapack {@code personality_overrides} keys use MCA 7.6 personality names that
+     * were renamed in MCA 7.7+ (MR-006). The keys are still aliased automatically for backward
+     * compatibility.
+     */
+    public static void warnLegacyPersonalityAliases(ResourceLocation facetId,
+                                                    Iterable<String> rawPersonalityKeys,
+                                                    List<Problem> problems) {
+        if (facetId == null || rawPersonalityKeys == null || problems == null) {
+            return;
+        }
+        for (String rawKey : rawPersonalityKeys) {
+            String bare = FacetDefinition.stripPersonalityNamespace(rawKey);
+            String canonical = FacetDefinition.LEGACY_PERSONALITY_ALIASES.get(bare);
+            if (canonical != null) {
+                problems.add(Problem.warning("facet " + facetId + " personality_overrides uses retired "
+                        + "MCA 7.6 personality '" + rawKey + "'; automatically aliased to '" + canonical
+                        + "' for MCA 7.7+ compatibility"));
+            }
         }
     }
 

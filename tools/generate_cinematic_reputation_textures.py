@@ -3,7 +3,7 @@
 Deterministic generator for MCAReputation's Stoneborn brown/bronze/gold 256x256 GUI atlas
 (textures/gui/cinematic/reputation.png and textures/gui/reputation.png) featuring crisp 32x32 icons.
 
-Run from /home/otectus/Projects/MCAReputation (or anywhere):
+Run from /home/otectus/Projects/Mods/MCAReputation (or anywhere):
     python3 tools/generate_cinematic_reputation_textures.py
     python3 tools/generate_cinematic_reputation_textures.py --check
 """

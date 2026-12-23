@@ -3,9 +3,12 @@ package dev.otectus.mcareputation.profile;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import dev.otectus.mcareputation.credit.CreditPolicy;
+import dev.otectus.mcareputation.data.ReputationContentValidator;
 import dev.otectus.mcareputation.data.ReputationReloadListener;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -171,6 +174,65 @@ class ProfileSchemaTest {
         assertEquals(6000, first.opinionWeightFor("Upbeat"));
         assertEquals(0, first.opinionWeightFor("a_personality_nobody_defined"),
                 "an unresolved personality uses the default weight");
+    }
+
+    /** MR-006: Namespaced personality keys strip their namespace and MCA 7.6 aliases normalize. */
+    @Test
+    void personalityOverridesStripNamespacesAliasLegacyNamesAndRejectConflicts() {
+        FacetDefinition namespaced = ok(FacetDefinition.CODEC, """
+                {"name": "n", "range": {"min": 0, "max": 100}, "positive_label": "p",
+                 "personality_overrides": {"mca:upbeat": 7000, "grumpy": 4000, "mca:shy": 3000, "lazy": 2000}}
+                """);
+        assertEquals(7000, namespaced.opinionWeightFor("upbeat"));
+        assertEquals(7000, namespaced.opinionWeightFor("mca:upbeat"));
+        assertEquals(4000, namespaced.opinionWeightFor("crabby"));
+        assertEquals(4000, namespaced.opinionWeightFor("grumpy"));
+        assertEquals(3000, namespaced.opinionWeightFor("introverted"));
+        assertEquals(2000, namespaced.opinionWeightFor("relaxed"));
+        assertEquals(List.of("crabby", "introverted", "relaxed", "upbeat"),
+                List.copyOf(namespaced.personalityOverrides().keySet()));
+
+        // "witty" aliases to "upbeat"
+        FacetDefinition witty = ok(FacetDefinition.CODEC, """
+                {"name": "n", "range": {"min": 0, "max": 100}, "positive_label": "p",
+                 "personality_overrides": {"witty": 6500}}
+                """);
+        assertEquals(6500, witty.opinionWeightFor("upbeat"));
+
+        // Conflicting keys after normalization must be rejected rather than silently overwriting.
+        assertTrue(errorOf(parse(FacetDefinition.CODEC, """
+                {"name": "n", "range": {"min": 0, "max": 100}, "positive_label": "p",
+                 "personality_overrides": {"grumpy": 4000, "crabby": 5000}}
+                """)).contains("collide on normalized personality"));
+        assertTrue(errorOf(parse(FacetDefinition.CODEC, """
+                {"name": "n", "range": {"min": 0, "max": 100}, "positive_label": "p",
+                 "personality_overrides": {"upbeat": 4000, "mca:upbeat": 5000}}
+                """)).contains("collide on normalized personality"));
+        assertTrue(errorOf(parse(FacetDefinition.CODEC, """
+                {"name": "n", "range": {"min": 0, "max": 100}, "positive_label": "p",
+                 "personality_overrides": {"mca:": 4000}}
+                """)).contains("after normalisation"));
+
+        // Validator warns on retired 'athletic' and legacy 7.6 alias keys.
+        FacetDefinition athletic = ok(FacetDefinition.CODEC, """
+                {"name": "n", "range": {"min": 0, "max": 100}, "positive_label": "p",
+                 "personality_overrides": {"athletic": 5000}}
+                """);
+        ReputationContentValidator.ProfileValidation validation =
+                ReputationContentValidator.validateProfileContent(
+                        Map.of(),
+                        new ReputationContentValidator.ProfileContent(
+                                Map.of(id("bravery"), athletic), Map.of(), Map.of(), Map.of()));
+        assertTrue(validation.problems().stream()
+                .anyMatch(p -> p.severity() == ReputationContentValidator.Problem.Severity.WARNING
+                        && p.message().contains("athletic")));
+
+        List<ReputationContentValidator.Problem> aliasWarnings = new ArrayList<>();
+        ReputationContentValidator.warnLegacyPersonalityAliases(
+                id("bravery"), List.of("mca:grumpy", "shy", "upbeat"), aliasWarnings);
+        assertEquals(2, aliasWarnings.size());
+        assertTrue(aliasWarnings.get(0).message().contains("crabby"));
+        assertTrue(aliasWarnings.get(1).message().contains("introverted"));
     }
 
     @Test

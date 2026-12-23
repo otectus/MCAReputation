@@ -5,6 +5,32 @@ All notable changes to MCA: Reputation.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] — 2026-12-23
+
+Updates MCA Reborn compatibility through `7.7.6` (with forward support for `7.8.4+`/`7.8.5` village-merge and cross-dimension residency data), switches Forge assault detection to post-mitigation damage, fixes vanilla `ZombieVillager` cures, gossip decay reconciliation, repeat-credit overflow recovery, and `MCA: Mob Compatibility` bridged actor identity, and hardens MCA interaction-screen Standing button stacking and diagnostics. Save format (`4`), network protocol (`"5"`), and API version (`1`) are unchanged; no config key was added, renamed, or removed.
+
+### Added
+- **MCA village merge consolidation & `/mcareputation merge <from> <into>`:** automatically consolidates stored player standings, baselines, incidents, village titles, tier high-water marks, decay immunity, repeat-credit trackers, and operation receipts when MCA merges an absorbed village into a surviving village (persisting retired-to-surviving mappings in `mergedCommunities` only when present so untouched format-`4` saves stay byte-identical), and adds `/mcareputation merge <from> <into>` (permission level 3) for manual operator consolidation.
+- **`/mcareputation debug integrations`:** ported to Forge 1.20.1 (permission level 2) to print the API version, all six `[integration]` companion switches (`quests`, `conversations`, `crime`, `corpses`, `kingdoms`, `townstead`), and registered core-incident authority claims.
+
+### Compatibility
+- **MCA Reborn `7.7.6` support (`[7.6,8)`):** updated the runtime MCA target to `7.7.6+1.20.1` and expanded `McaReflectProbeTest` across 13 MCA releases (`7.6.20` through `7.7.6`), adding soft version-gated reflection bindings for `Residency#getHome`, tracked home-village residency parameters, `VillageManager#iterator`, `VillageManager#resolveResidentVillage`, `VillageManager#hasUnreadableSavedData`, and `Village#absorbedVillageIds` (silently absent on older `7.6`/`7.7` builds).
+- **MCA `7.6` → `7.7+` personality aliasing (`FacetDefinition`, `VillagerProfileResolver`, `ReputationContentValidator`):** strips optional `namespace:` prefixes from `personality_overrides` and automatically aliases renamed MCA `7.6` personality IDs (`grumpy` → `crabby`, `shy` → `introverted`, `lazy` → `relaxed`, `witty` → `upbeat`), rejecting conflicting weight collisions and logging reload validation warnings for aliased `7.6` keys and the retired `athletic` personality.
+- **Canonical bridged actor identity (`CanonicalActorIds`):** resolves `MCA: Mob Compatibility`-bridged entities to one canonical character UUID across assaults, kills, rescues, cures, witnesses, self-defense windows, Standing screen villager opinions/profiles, and API queries (keeping raw-UUID read fallbacks for pre-`0.7.3` saves and zero compile-time dependency on Mob Compatibility).
+
+### Fixed
+- **Post-mitigation assault & self-defense detection (`ReputationGameplayEvents`):** switched villager-harm detection from `LivingHurtEvent` to `LivingDamageEvent` (`EventPriority.LOWEST`, ignoring canceled events and zero-damage hits) so swings fully blocked or absorbed by armor, enchantments, resistance, or absorption no longer record phantom assaults or open self-defense windows.
+- **Cross-dimension home village resolution (`CommunityResolver`, `ReputationGameplayEvents`, `ReputationNetwork`):** villagers travelling outside their home dimension now resolve to their actual home village via tracked home-village dimension/ID data, home bed `GlobalPos`, or a corroborated resident-roster match across loaded dimensions before falling back to the nearest village; village name metadata refreshes across dimensions through the server.
+- **Pre-conversion vanilla `ZombieVillager` cure credit (`ReputationDeedEvents`):** curing a vanilla `ZombieVillager` whose immediate outcome is still a vanilla `Villager` before MCA's `SpawnQueue` converts it now credits `villager_cured` and deduplicates on the cured zombie's UUID so later conversion cannot double-credit.
+- **Gossip decay reconciliation (`ReputationService`, `McaReputationApi`):** `gossipStory` and `gossipCandidate` now reconcile community decay through the publishing gate before reading incident contributions, preventing stale undecayed contributions in villager gossip.
+- **Repeat-credit overflow recovery (`CreditWindowTrackers`):** `peek()` now checks live unexpired group/subject counts before reporting overflow, matching `consume()` so expired overflow latches no longer trigger staging mismatches or block `PLAYER_GLOBAL` credit after old windows expire.
+- **Hostile `mcamobcompat_hostile` filtering on Standing requests (`ReputationNetwork`):** network context-entity validation now requires `isLivingSocialMcaVillager`, preventing hostile Mob Compatibility persons from being accepted as Standing screen context.
+- **Standing button stacking, interaction hints, and screen probing (`ReputationClient`, `McaScreenCompat`):** listens to both `EntityInteractSpecific` and `EntityInteract` with 1-tick `(player, entity, hand)` deduplication; caches layout state on `InteractScreen` (zero steady-state per-frame allocations) and stacks the Standing button along the preferred corner edge to avoid overlapping late-added sibling buttons (such as `MCA: Crime`'s Prison button); caches the resolved villager field per screen class and confirms the extracted entity is an MCA villager.
+
+### Changed
+- **O(1) cached village-name lookup & unreadable MCA data diagnostics (`ReputationSavedData`, `ReputationService`, `ReputationCommand`):** replaced O(players) fallback scans for dissolved/unnamed village metadata with an in-memory O(1) index (non-persisted, keeping save format `4` unchanged), and added warnings in `/mcareputation debug standing` and `/mcareputation debug community` when MCA's `VillageManager` reports unreadable saved data.
+- **Documentation (`docs/`):** updated `COMPATIBILITY.md`, `GETTING_STARTED.md`, `COMMANDS.md`, `PACK_AUTHORS.md`, `STANDING_AND_DEEDS.md`, and `manifest.json` for `0.7.3` (including `villager_killed` pinning accuracy, `1.21.1` datapack path notes, and `/mcarep debug integrations`).
+
 ## [0.7.2] — 2026-12-16
 
 ### Fixed

@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 /**
  * One player's standing with one community (spec §13.4).
@@ -69,6 +70,8 @@ public final class CommunityReputationRecord {
     private final CreditWindowTrackers credit = CreditWindowTrackers.empty();
 
     private CommunityMetadata metadata = CommunityMetadata.EMPTY;
+    @Nullable
+    private BiConsumer<CommunityKey, CommunityMetadata> metadataSink;
     private int baseline;
     private int score;
     private long lastReconciledGameTime;
@@ -92,6 +95,16 @@ public final class CommunityReputationRecord {
 
     public void setMetadata(CommunityMetadata metadata) {
         this.metadata = metadata == null ? CommunityMetadata.EMPTY : metadata;
+        if (metadataSink != null && this.metadata.hasName()) {
+            metadataSink.accept(key, this.metadata);
+        }
+    }
+
+    void attachMetadataSink(@Nullable BiConsumer<CommunityKey, CommunityMetadata> sink) {
+        this.metadataSink = sink;
+        if (sink != null && metadata.hasName()) {
+            sink.accept(key, metadata);
+        }
     }
 
     public int baseline() {

@@ -29,7 +29,7 @@ dev.otectus.mcareputation.api.profile                12 files
 dev.otectus.mcareputation.client                     15 files
 dev.otectus.mcareputation.command                    2 files
 dev.otectus.mcareputation.community                  3 files
-dev.otectus.mcareputation.compat                     3 files
+dev.otectus.mcareputation.compat                     4 files
 dev.otectus.mcareputation.compat.townstead           9 files
 dev.otectus.mcareputation.compat.townstead.v1        2 files
 dev.otectus.mcareputation.credit                     3 files
@@ -80,6 +80,7 @@ _No datagen providers detected — assets and data JSON are hand-written._
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
 <!-- MODMAP:AUTO:END — everything below is hand-maintained and preserved -->
+
 
 
 
