@@ -12,9 +12,9 @@ Drop the mod jar into `mods/` alongside **MCA Reborn** on both the client and th
 
 | Version | Loader | Mod Version | Java | Required Dependencies | Client / Server |
 |---|---|---|---|---|---|
-| **1.20.1** | Forge `47.4.10+` (`[47,)`) | `0.6.6` | Java 17 | MCA Reborn `7.6 – 7.7` (`[7.6,8)`) | Required on both |
-| **1.21.1** | NeoForge `21.1.249+` (`[21.1.249,21.2)`) | `0.6.6` | Java 21 | MCA Reborn `7.7.x` (`[7.7,8)`) | Required on both |
-| **26.2** | Fabric Loader `>=0.19.5` | `0.5.0` | Java 25 | Fabric API, Forge Config API Port `>=26.2.1`, MCA Reborn `>=8.1.11` | Required on both |
+| **1.20.1** | Forge `47.4.10+` (`[47,)`) | `0.7.3` | Java 17 | MCA Reborn `7.6 – 7.7` (`[7.6,8)`) | Required on both |
+| **1.21.1** | NeoForge `21.1.249+` (`[21.1.249,21.2)`) | `0.7.3` | Java 21 | MCA Reborn `7.7 – 7.8` (`[7.7,8)`) | Required on both |
+| **26.2** *(in-repo Fabric port)* | Fabric Loader `>=0.19.5` | `0.5.0` | Java 25 | Fabric API, Forge Config API Port `>=26.2.1`, MCA Reborn `>=8.1.11` | Required on both |
 
 - **Architectury API is not required by MCA: Reputation** on 1.20.1 Forge or 1.21.1 NeoForge. Only install Architectury if your chosen MCA Reborn 7.6 build asks for it; MCA 7.7+ does not.
 - **Languages included:** English (`en_us`), Spanish (`es_es`), and Simplified Chinese (`zh_cn`).

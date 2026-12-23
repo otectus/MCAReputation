@@ -9,6 +9,7 @@ import dev.otectus.mcareputation.api.SupersedeSpec;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.community.CommunityResolver;
+import dev.otectus.mcareputation.compat.CanonicalActorIds;
 import dev.otectus.mcareputation.compat.McaCompat;
 import dev.otectus.mcareputation.incident.BuiltinIncidents;
 import dev.otectus.mcareputation.incident.IncidentRecord;
@@ -92,7 +93,7 @@ public final class ReputationGameplayEvents {
             // Only a hit that actually cost health opens the self-defence window; a fully absorbed
             // or negated swing is not something the player needs to answer for retaliating against.
             if (attacker != null && isEffectiveHit(event.getNewDamage()) && McaCompat.isSocialMcaVillager(attacker)) {
-                AssaultTracker.recordVillagerHitPlayer(attacker.getUUID(), player.getUUID(),
+                AssaultTracker.recordVillagerHitPlayer(CanonicalActorIds.of(attacker), player.getUUID(),
                         level.getServer().overworld().getGameTime());
             }
             return;
@@ -166,13 +167,18 @@ public final class ReputationGameplayEvents {
         if (!data.writable()) {
             return;
         }
+        UUID victimId = CanonicalActorIds.of(victim);
         int coalesce = McaReputationConfig.assaultCoalesceTicks();
 
         // Coalescing: a sustained beating is one deed, not one per damage tick (§20.1). A sliding
         // window keyed on the first qualifying hit is used rather than a world-time modulus, because a
         // modulus bucket lets a player split a beating across a boundary for a second full penalty.
         Optional<IncidentRecord> ongoing = ReputationService.findRecent(server, player.getUUID(), community,
-                BuiltinIncidents.VILLAGER_ASSAULTED, victim.getUUID(), gameTime, coalesce);
+                BuiltinIncidents.VILLAGER_ASSAULTED, victimId, gameTime, coalesce);
+        if (ongoing.isEmpty() && !victimId.equals(victim.getUUID())) {
+            ongoing = ReputationService.findRecent(server, player.getUUID(), community,
+                    BuiltinIncidents.VILLAGER_ASSAULTED, victim.getUUID(), gameTime, coalesce);
+        }
         if (ongoing.isPresent()) {
             IncidentRecord incident = ongoing.get();
             float accumulated = incident.context(BuiltinIncidents.CONTEXT_DAMAGE)
@@ -187,8 +193,11 @@ public final class ReputationGameplayEvents {
             return;
         }
 
-        boolean selfDefence = AssaultTracker.villagerStruckFirst(victim.getUUID(), player.getUUID(),
-                gameTime, McaReputationConfig.selfDefenseWindowTicks());
+        boolean selfDefence = AssaultTracker.villagerStruckFirst(victimId, player.getUUID(),
+                gameTime, McaReputationConfig.selfDefenseWindowTicks())
+                || (!victimId.equals(victim.getUUID())
+                && AssaultTracker.villagerStruckFirst(victim.getUUID(), player.getUUID(),
+                gameTime, McaReputationConfig.selfDefenseWindowTicks()));
         Set<UUID> witnesses = WitnessResolver.resolve(level, victim.position(), player, victim, true);
 
         ReputationRequest.Builder request = ReputationRequest
@@ -198,8 +207,8 @@ public final class ReputationGameplayEvents {
                 // a new record always starts a fresh window and this key only has to absorb the same
                 // damage event firing twice in one tick. A bucket key would wrongly swallow a genuine
                 // second assault as DUPLICATE if the first incident had been pruned meanwhile.
-                .dedupeKey("assault:" + player.getUUID() + ":" + victim.getUUID() + ":" + gameTime)
-                .subject(IncidentSubject.villager(victim.getUUID(),
+                .dedupeKey("assault:" + player.getUUID() + ":" + victimId + ":" + gameTime)
+                .subject(IncidentSubject.villager(victimId,
                         McaCompat.villagerName(victim).orElse(""), "victim"))
                 .witnesses(witnesses)
                 .context(BuiltinIncidents.CONTEXT_DAMAGE,
@@ -267,9 +276,15 @@ public final class ReputationGameplayEvents {
         MinecraftServer server = level.getServer();
         long gameTime = server.overworld().getGameTime();
 
+        UUID victimId = CanonicalActorIds.of(victim);
         Optional<IncidentRecord> precursor = ReputationService.findRecent(server, player.getUUID(), community,
-                BuiltinIncidents.VILLAGER_ASSAULTED, victim.getUUID(), gameTime,
+                BuiltinIncidents.VILLAGER_ASSAULTED, victimId, gameTime,
                 McaReputationConfig.assaultCoalesceTicks());
+        if (precursor.isEmpty() && !victimId.equals(victim.getUUID())) {
+            precursor = ReputationService.findRecent(server, player.getUUID(), community,
+                    BuiltinIncidents.VILLAGER_ASSAULTED, victim.getUUID(), gameTime,
+                    McaReputationConfig.assaultCoalesceTicks());
+        }
 
         Set<UUID> priorWitnesses = precursor.map(IncidentRecord::witnesses).orElseGet(Set::of);
         Set<UUID> witnesses = WitnessResolver.resolveForDeath(level, victim.position(), player, victim,
@@ -280,8 +295,8 @@ public final class ReputationGameplayEvents {
                         BuiltinIncidents.SOURCE_CORE)
                 // Terminal key of the same logical group as the assault, so a duplicated death event
                 // cannot charge twice while the assault's own key stays distinct (§14.2).
-                .dedupeKey("assault:" + player.getUUID() + ":" + victim.getUUID() + ":killed")
-                .subject(IncidentSubject.villager(victim.getUUID(),
+                .dedupeKey("assault:" + player.getUUID() + ":" + victimId + ":killed")
+                .subject(IncidentSubject.villager(victimId,
                         McaCompat.villagerName(victim).orElse(""), "victim"))
                 .witnesses(witnesses)
                 .gameTime(gameTime);
@@ -362,8 +377,12 @@ public final class ReputationGameplayEvents {
         long gameTime = server.overworld().getGameTime();
         try {
             ReputationSavedData data = ReputationSavedData.get(server);
-            data.player(player.getUUID())
-                    .ifPresent(record -> record.setLastKnownName(player.getGameProfile().getName()));
+            data.player(player.getUUID()).ifPresent(record -> {
+                record.setLastKnownName(player.getGameProfile().getName());
+                for (CommunityKey knownKey : List.copyOf(record.communityKeys())) {
+                    ReputationService.reconcileMergedCommunity(server, knownKey, gameTime);
+                }
+            });
             ReputationService.reconcile(server, player.getUUID(), gameTime);
             // A fallback copy has had the whole time the player was away to drift, and a grants-only
             // stream cannot repair a title that was revoked while they were offline (§6 "Title
@@ -432,7 +451,8 @@ public final class ReputationGameplayEvents {
 
     /** Refreshes the cached village name and centre so history stays readable if the village goes. */
     static void cacheMetadata(ServerLevel level, UUID playerId, CommunityKey community, long gameTime) {
-        CommunityMetadata fresh = CommunityResolver.readMetadata(level, community, gameTime);
+        // Resolve through the server so cross-dimension home communities (MR-002) refresh metadata too.
+        CommunityMetadata fresh = CommunityResolver.readMetadata(level.getServer(), community, gameTime);
         if (fresh != CommunityMetadata.EMPTY) {
             ReputationService.cacheCommunityMetadata(level.getServer(), playerId, community, fresh);
         }

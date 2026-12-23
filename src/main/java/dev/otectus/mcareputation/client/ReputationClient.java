@@ -11,22 +11,24 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
@@ -54,8 +56,18 @@ public final class ReputationClient {
     private static int lastInteractedEntityId;
     private static long lastInteractedAtTick;
 
+    /** 1-tick deduplication state shared by {@code EntityInteractSpecific} and {@code EntityInteract} (XM-002). */
+    private static UUID lastDedupPlayerId;
+    private static int lastDedupEntityId;
+    private static InteractionHand lastDedupHand;
+    private static long lastDedupTick = Long.MIN_VALUE;
+    private static final long DEDUP_WINDOW_TICKS = 1L;
+
     /** After this long the hint is considered stale and is not sent. */
     private static final long HINT_LIFETIME_TICKS = 200L;
+
+    /** Vertical spacing between stacked corner overlay buttons (XM-010). */
+    static final int STACK_GAP_Y = 2;
 
     private static long clientTick;
 
@@ -148,8 +160,26 @@ public final class ReputationClient {
     }
 
     // ------------------------------------------------------------------
-    // Interaction hint
+    // Interaction hint (XM-002)
     // ------------------------------------------------------------------
+
+    /**
+     * MCA 7.8.5 handles villager right-clicks in {@code VillagerEntityMCA#interactAt} and returns
+     * {@code InteractionResult.CONSUME}, which stops Minecraft from ever firing generic
+     * {@link PlayerInteractEvent.EntityInteract}. Subscribing to {@code EntityInteractSpecific}
+     * alongside {@code EntityInteract} with 1-tick deduplication keeps Standing targeting working
+     * across both MCA 7.7/7.8.4 and 7.8.5+.
+     */
+    @SubscribeEvent
+    public static void onEntityInteractSpecific(PlayerInteractEvent.EntityInteractSpecific event) {
+        if (!event.getEntity().level().isClientSide()) {
+            return;
+        }
+        Entity target = event.getTarget();
+        if (target != null) {
+            recordInteractionHint(event.getEntity().getUUID(), target.getId(), event.getHand(), clientTick);
+        }
+    }
 
     @SubscribeEvent
     public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
@@ -158,9 +188,47 @@ public final class ReputationClient {
         }
         Entity target = event.getTarget();
         if (target != null) {
-            lastInteractedEntityId = target.getId();
-            lastInteractedAtTick = clientTick;
+            recordInteractionHint(event.getEntity().getUUID(), target.getId(), event.getHand(), clientTick);
         }
+    }
+
+    /**
+     * Records the clicked entity hint once per {@code (player, entity, hand)} click across
+     * {@code EntityInteractSpecific} and {@code EntityInteract} within a 1-tick deduplication window.
+     *
+     * @return true when this click updated the hint; false when suppressed as a duplicate half
+     */
+    static boolean recordInteractionHint(UUID playerId, int entityId, InteractionHand hand, long tick) {
+        if (entityId <= 0) {
+            return false;
+        }
+        long elapsed = tick - lastDedupTick;
+        if (elapsed >= 0L && elapsed <= DEDUP_WINDOW_TICKS
+                && entityId == lastDedupEntityId
+                && hand == lastDedupHand
+                && (playerId == null ? lastDedupPlayerId == null : playerId.equals(lastDedupPlayerId))) {
+            return false;
+        }
+        lastDedupPlayerId = playerId;
+        lastDedupEntityId = entityId;
+        lastDedupHand = hand;
+        lastDedupTick = tick;
+        lastInteractedEntityId = entityId;
+        lastInteractedAtTick = tick;
+        return true;
+    }
+
+    static int contextEntityIdForTest(long nowTick) {
+        return nowTick - lastInteractedAtTick <= HINT_LIFETIME_TICKS ? lastInteractedEntityId : 0;
+    }
+
+    static void clearInteractionHint() {
+        lastInteractedEntityId = 0;
+        lastInteractedAtTick = 0L;
+        lastDedupPlayerId = null;
+        lastDedupEntityId = 0;
+        lastDedupHand = null;
+        lastDedupTick = Long.MIN_VALUE;
     }
 
     private static int contextEntityId() {
@@ -168,19 +236,19 @@ public final class ReputationClient {
     }
 
     // ------------------------------------------------------------------
-    // Standing button on MCA's interaction screen
+    // Standing button on MCA's interaction screen (XM-010)
     // ------------------------------------------------------------------
 
     /**
      * Adds the Standing button to MCA's villager interaction screen.
      *
-     * <p>Uses Forge's screen-init event rather than a mixin, so there is no MCA-internal signature to
-     * drift against (§11). MCA's {@code InteractScreen} chains {@code super.render} and
+     * <p>Uses NeoForge's screen-init event rather than a mixin, so there is no MCA-internal signature
+     * to drift against (§11). MCA's {@code InteractScreen} chains {@code super.render} and
      * {@code super.mouseClicked}, so a vanilla widget added this way renders and responds normally.
      *
-     * <p>The button is placed in the corner {@code reputationButtonCorner} names (bottom-left by default since
-     * 0.6.3: MCA draws the villager's information in the top-left, which covered it), 4 px from the edges, and its
-     * width is clamped to the available space, so it stays reachable at small GUI scales instead of running off the edge.
+     * <p>The button is placed in the corner {@code reputationButtonCorner} names (bottom-left by default
+     * since 0.6.3: MCA draws the villager's information in the top-left, which covered it), 4 px from
+     * the edges, and stacks vertically above any sibling corner widget (such as MCA: Crime's Prison button).
      */
     @SubscribeEvent
     public static void onScreenInit(ScreenEvent.Init.Post event) {
@@ -194,9 +262,9 @@ public final class ReputationClient {
         int buttonWidth = Math.min(70, Math.max(48, screen.width / 6));
         int buttonHeight = 18;
         int margin = 4;
-        int[] at = resolveButtonPosition(McaReputationConfig.reputationButtonCorner(),
-                screen.width, screen.height, buttonWidth, buttonHeight, margin,
-                occupiedWidgetRects(screen, null));
+        McaReputationConfig.ButtonCorner corner = McaReputationConfig.reputationButtonCorner();
+        int[] at = resolveButtonPosition(corner, screen.width, screen.height,
+                buttonWidth, buttonHeight, margin, occupiedWidgetRects(screen, null));
         Button standing = StonebornButton.withIcon(at[0], at[1], buttonWidth, buttonHeight,
                 Component.translatable("mcareputation.button.standing"),
                 GuiTextures.Icon.LAUREL,
@@ -204,12 +272,15 @@ public final class ReputationClient {
                         Component.translatable("mcareputation.button.standing.tooltip")),
                 button -> openFromInteraction(screen));
         event.addListener(standing);
-        STANDING_BUTTONS.put(screen, standing);
+        STANDING_BUTTONS.put(screen, new ButtonLayoutState(standing, screen.children().size(),
+                screen.width, screen.height, corner));
     }
 
     /**
-     * Resolves a non-overlapping position near the preferred corner before trying fallback slots
-     * along the same edge or other corners, returning {@code preferred.place(...)} if crowded.
+     * Resolves a non-overlapping position near the preferred corner by stacking vertically along the
+     * edge ({@code y -= h + 2} upward from bottom corners up to {@code screenHeight / 2}, or downward
+     * from top corners), then shifting horizontally ({@code x += w + margin}) before trying the
+     * remaining corners (XM-010).
      */
     static int[] resolveButtonPosition(McaReputationConfig.ButtonCorner preferred,
                                        int screenWidth, int screenHeight,
@@ -219,7 +290,7 @@ public final class ReputationClient {
         if (occupiedRects == null || occupiedRects.isEmpty()) {
             return base;
         }
-        int stepY = buttonHeight + margin;
+        int stepY = buttonHeight + STACK_GAP_Y;
         int stepX = buttonWidth + margin;
         boolean top = preferred == McaReputationConfig.ButtonCorner.TOP_LEFT
                 || preferred == McaReputationConfig.ButtonCorner.TOP_RIGHT;
@@ -227,18 +298,23 @@ public final class ReputationClient {
                 || preferred == McaReputationConfig.ButtonCorner.BOTTOM_LEFT;
         int dirY = top ? 1 : -1;
         int dirX = left ? 1 : -1;
+        int halfY = screenHeight / 2;
 
-        for (int i = 0; i <= 4; i++) {
-            int y = base[1] + i * dirY * stepY;
+        // Primary vertical stack along the preferred corner edge up to screenHeight / 2.
+        for (int y = base[1]; withinVerticalHalf(y, buttonHeight, top, halfY, margin, screenHeight);
+             y += dirY * stepY) {
             if (fits(base[0], y, buttonWidth, buttonHeight, screenWidth, screenHeight)
                     && !overlapsAny(base[0], y, buttonWidth, buttonHeight, occupiedRects)) {
                 return new int[] {base[0], y};
             }
         }
-        for (int i = 1; i <= 2; i++) {
-            int x = base[0] + i * dirX * stepX;
-            if (fits(x, base[1], buttonWidth, buttonHeight, screenWidth, screenHeight)
-                    && !overlapsAny(x, base[1], buttonWidth, buttonHeight, occupiedRects)) {
+        // Horizontal shift along the preferred edge if the corner vertical column is crowded.
+        for (int col = 1; col <= 2; col++) {
+            int x = base[0] + col * dirX * stepX;
+            if (!fits(x, base[1], buttonWidth, buttonHeight, screenWidth, screenHeight)) {
+                break;
+            }
+            if (!overlapsAny(x, base[1], buttonWidth, buttonHeight, occupiedRects)) {
                 return new int[] {x, base[1]};
             }
         }
@@ -252,6 +328,14 @@ public final class ReputationClient {
             }
         }
         return base;
+    }
+
+    private static boolean withinVerticalHalf(int y, int buttonHeight, boolean top,
+                                              int halfY, int margin, int screenHeight) {
+        if (top) {
+            return y >= margin && y + buttonHeight <= Math.max(halfY, margin + buttonHeight);
+        }
+        return y <= screenHeight - margin - buttonHeight && y >= Math.min(halfY, screenHeight - margin - buttonHeight);
     }
 
     private static boolean fits(int x, int y, int width, int height, int screenWidth, int screenHeight) {
@@ -281,49 +365,95 @@ public final class ReputationClient {
         return rects;
     }
 
+    /** Cached layout fingerprint per screen so steady-state rendering allocates nothing (XM-010). */
+    static final class ButtonLayoutState {
+        final Button button;
+        int lastWidgetCount;
+        int lastScreenWidth;
+        int lastScreenHeight;
+        McaReputationConfig.ButtonCorner lastCorner;
+
+        ButtonLayoutState(Button button, int widgetCount, int screenWidth, int screenHeight,
+                          McaReputationConfig.ButtonCorner corner) {
+            this.button = button;
+            this.lastWidgetCount = widgetCount;
+            this.lastScreenWidth = screenWidth;
+            this.lastScreenHeight = screenHeight;
+            this.lastCorner = corner;
+        }
+
+        boolean needsRelayout(boolean present, int widgetCount, int screenWidth, int screenHeight,
+                              McaReputationConfig.ButtonCorner corner) {
+            return !present
+                    || widgetCount != lastWidgetCount
+                    || screenWidth != lastScreenWidth
+                    || screenHeight != lastScreenHeight
+                    || corner != lastCorner;
+        }
+
+        void markUpdated(int widgetCount, int screenWidth, int screenHeight,
+                         McaReputationConfig.ButtonCorner corner) {
+            this.lastWidgetCount = widgetCount;
+            this.lastScreenWidth = screenWidth;
+            this.lastScreenHeight = screenHeight;
+            this.lastCorner = corner;
+        }
+    }
+
     /**
-     * The Standing button placed on each interaction screen, so a widget rebuild can be noticed.
+     * The Standing button placed on each interaction screen, so a widget rebuild or late sibling
+     * button injection (e.g. MCA: Crime's Prison button) can be noticed without per-frame allocation.
      *
      * <p>Weak on the screen: a closed screen takes its entry with it, and a resize re-runs
      * {@link #onScreenInit} and replaces the entry.
      */
-    private static final Map<Screen, Button> STANDING_BUTTONS = new WeakHashMap<>();
+    private static final Map<Screen, ButtonLayoutState> STANDING_BUTTONS = new WeakHashMap<>();
 
     /** Vanilla's {@code Screen#addRenderableWidget}, resolved once by its Mojang name; null once it failed. */
     private static Method addRenderableWidget;
     private static boolean addRenderableWidgetUnavailable;
 
     /**
-     * Puts the Standing button back when MCA has rebuilt its widget list.
+     * Keeps the Standing button present and collision-free when MCA rebuilds its widget list or a
+     * sibling mod injects a bottom-left button (such as MCA: Crime's Prison button) after our
+     * {@code ScreenEvent.Init.Post} listener ran (XM-010).
      *
-     * <p>{@link ScreenEvent.Init.Post} fires once, when the screen is first built, but MCA's
-     * {@code InteractScreen} clears and rebuilds its widgets every time the player moves between its
-     * sub-menus — which silently dropped this button after the first Interact → Back. Presence is
-     * read from the public {@code children()} list; only the re-add needs vanilla's protected
-     * {@code addRenderableWidget}, reached reflectively by its Mojang name — NeoForge runs unobfuscated,
-     * so the name holds in production — rather than through a mixin (§11). In the steady state this is
-     * one map lookup and one list scan per frame.
+     * <p>Steady-state rendering performs only a map lookup, membership check, and integer/enum
+     * comparison — zero per-frame allocations until the widget list count, dimensions, or corner
+     * configuration actually changes.
      */
     @SubscribeEvent
     public static void onScreenRender(ScreenEvent.Render.Pre event) {
         Screen screen = event.getScreen();
-        Button standing = STANDING_BUTTONS.get(screen);
-        if (standing == null || addRenderableWidgetUnavailable || screen.children().contains(standing)
-                || !McaReputationConfig.showReputationButton()) {
+        ButtonLayoutState state = STANDING_BUTTONS.get(screen);
+        if (state == null || !McaReputationConfig.showReputationButton()) {
+            return;
+        }
+        Button standing = state.button;
+        boolean present = screen.children().contains(standing);
+        int widgetCount = screen.children().size();
+        McaReputationConfig.ButtonCorner corner = McaReputationConfig.reputationButtonCorner();
+        if (!state.needsRelayout(present, widgetCount, screen.width, screen.height, corner)) {
+            return;
+        }
+        if (!present && addRenderableWidgetUnavailable) {
             return;
         }
         try {
-            int[] at = resolveButtonPosition(McaReputationConfig.reputationButtonCorner(),
-                    screen.width, screen.height, standing.getWidth(), standing.getHeight(), 4,
+            int[] at = resolveButtonPosition(corner, screen.width, screen.height,
+                    standing.getWidth(), standing.getHeight(), 4,
                     occupiedWidgetRects(screen, standing));
             standing.setX(at[0]);
             standing.setY(at[1]);
-            if (addRenderableWidget == null) {
-                Method found = Screen.class.getDeclaredMethod("addRenderableWidget", GuiEventListener.class);
-                found.setAccessible(true);
-                addRenderableWidget = found;
+            if (!present) {
+                if (addRenderableWidget == null) {
+                    Method found = Screen.class.getDeclaredMethod("addRenderableWidget", GuiEventListener.class);
+                    found.setAccessible(true);
+                    addRenderableWidget = found;
+                }
+                addRenderableWidget.invoke(screen, standing);
             }
-            addRenderableWidget.invoke(screen, standing);
+            state.markUpdated(screen.children().size(), screen.width, screen.height, corner);
         } catch (Throwable t) {
             addRenderableWidgetUnavailable = true;
             McaReputation.LOGGER.warn("[MCA: Reputation] could not re-add the Standing button after a screen "
@@ -345,6 +475,6 @@ public final class ReputationClient {
     public static void onLoggedOut(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
         // A cached snapshot from one world must never be shown in another.
         ClientReputationData.clear();
-        lastInteractedEntityId = 0;
+        clearInteractionHint();
     }
 }

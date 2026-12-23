@@ -77,6 +77,15 @@ class VillagerProfileResolverTest {
                 VillagerProfileResolver.ObserverTraits.of("mca:odd", null).personality());
         assertEquals(Optional.of("upbeat"),
                 VillagerProfileResolver.ObserverTraits.of("  UPBEAT  ", null).personality());
+        // MR-006: MCA 7.6 retired personality names normalize to MCA 7.7+ canonical ids.
+        assertEquals(Optional.of("crabby"),
+                VillagerProfileResolver.ObserverTraits.of("mca:grumpy", null).personality());
+        assertEquals(Optional.of("introverted"),
+                VillagerProfileResolver.ObserverTraits.of("SHY", null).personality());
+        assertEquals(Optional.of("relaxed"),
+                VillagerProfileResolver.ObserverTraits.of("lazy", null).personality());
+        assertEquals(Optional.of("upbeat"),
+                VillagerProfileResolver.ObserverTraits.of("witty", null).personality());
     }
 
     @Test

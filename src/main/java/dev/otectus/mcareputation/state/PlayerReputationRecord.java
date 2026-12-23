@@ -2,6 +2,7 @@ package dev.otectus.mcareputation.state;
 
 import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.community.CommunityKey;
+import dev.otectus.mcareputation.community.CommunityMetadata;
 import dev.otectus.mcareputation.incident.IncidentRecord;
 import dev.otectus.mcareputation.reputation.ReputationBounds;
 import dev.otectus.mcareputation.reputation.ReputationPolicy;
@@ -10,6 +11,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -65,9 +67,18 @@ public final class PlayerReputationRecord {
      * it is being sent.
      */
     private long titleRevision;
+    @Nullable
+    private java.util.function.BiConsumer<CommunityKey, CommunityMetadata> metadataSink;
 
     public PlayerReputationRecord(UUID playerId) {
         this.playerId = playerId;
+    }
+
+    void attachMetadataSink(@Nullable java.util.function.BiConsumer<CommunityKey, CommunityMetadata> sink) {
+        this.metadataSink = sink;
+        for (CommunityReputationRecord record : communities.values()) {
+            record.attachMetadataSink(sink);
+        }
     }
 
     public UUID playerId() {
@@ -124,8 +135,21 @@ public final class PlayerReputationRecord {
             evictLeastInteresting();
         }
         CommunityReputationRecord created = new CommunityReputationRecord(key);
+        created.attachMetadataSink(metadataSink);
         communities.put(key, created);
         return created;
+    }
+
+    /** Removes a community record after it has been consolidated into a surviving village (MR-003). */
+    public Optional<CommunityReputationRecord> removeCommunity(CommunityKey key) {
+        if (key == null) {
+            return Optional.empty();
+        }
+        CommunityReputationRecord removed = communities.remove(key);
+        if (removed != null) {
+            rebuildDedupeIndex();
+        }
+        return Optional.ofNullable(removed);
     }
 
     /**
@@ -302,6 +326,11 @@ public final class PlayerReputationRecord {
 
     public void recordReceipt(OperationReceipt receipt) {
         receipts.put(receipt);
+    }
+
+    /** Remaps receipts filed under an absorbed community onto its surviving village (MR-003). */
+    public int remapReceipts(CommunityKey from, CommunityKey into) {
+        return receipts.remapCommunity(from, into);
     }
 
     public int receiptCount() {

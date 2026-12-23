@@ -12,6 +12,7 @@ import dev.otectus.mcareputation.api.profile.ProfiledDeliveryResult;
 import dev.otectus.mcareputation.api.profile.VillagerProfileSnapshot;
 import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.community.CommunityResolver;
+import dev.otectus.mcareputation.compat.CanonicalActorIds;
 import dev.otectus.mcareputation.compat.townstead.TownsteadIntake;
 import dev.otectus.mcareputation.event.CoreIncidentAuthorities;
 import dev.otectus.mcareputation.incident.IncidentStatus;
@@ -332,7 +333,7 @@ public final class McaReputationApi {
      */
     public static OptionalInt getScore(MinecraftServer server, UUID player, CommunityKey community) {
         try {
-            return ReputationService.currentScore(server, player, community);
+            return ReputationService.currentScore(server, player, canonical(server, community));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] getScore failed; returning empty", t);
             return OptionalInt.empty();
@@ -348,7 +349,7 @@ public final class McaReputationApi {
     public static Optional<ReputationSnapshot> getSnapshot(MinecraftServer server, UUID player,
                                                            CommunityKey community) {
         try {
-            return ReputationService.snapshot(server, player, community, gameTime(server));
+            return ReputationService.snapshot(server, player, canonical(server, community), gameTime(server));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] getSnapshot failed; returning empty", t);
             return Optional.empty();
@@ -412,16 +413,17 @@ public final class McaReputationApi {
             if (query == null || server == null || player == null || community == null) {
                 return false;
             }
+            CommunityKey resolved = canonical(server, community);
             ReputationSavedData data = ReputationSavedData.get(server);
             // Through the publishing gate: evaluating a condition must not be the read that ages the
             // ledger without telling mirrors, the outbox or the scoreboard.
             StandingAvailability.EffectiveStanding standing =
-                    ReputationService.effectiveStanding(server, player, community);
+                    ReputationService.effectiveStanding(server, player, resolved);
             Set<ResourceLocation> villageTitles = Set.of();
             Set<ResourceLocation> globalTitles = Set.of();
             if (standing.state().isAvailable()) {
                 var playerRecord = data.player(player);
-                villageTitles = playerRecord.flatMap(record -> record.community(community))
+                villageTitles = playerRecord.flatMap(record -> record.community(resolved))
                         .map(record -> record.titles()).orElseGet(Set::of);
                 globalTitles = playerRecord.map(record -> record.globalTitles()).orElseGet(Set::of);
             }
@@ -436,7 +438,8 @@ public final class McaReputationApi {
     public static List<ReputationIncidentView> recentIncidents(MinecraftServer server, UUID player,
                                                                CommunityKey community, int limit) {
         try {
-            return ReputationService.recentIncidents(server, player, community, limit, gameTime(server));
+            return ReputationService.recentIncidents(server, player, canonical(server, community),
+                    limit, gameTime(server));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] recentIncidents failed; returning empty", t);
             return List.of();
@@ -462,8 +465,8 @@ public final class McaReputationApi {
                         + "known to a speaker without naming one; answering with nothing");
                 return List.of();
             }
-            return query.select(ReputationService.recentIncidents(server, player, community,
-                    Integer.MAX_VALUE, gameTime(server)));
+            return query.select(ReputationService.recentIncidents(server, player,
+                    canonical(server, community), Integer.MAX_VALUE, gameTime(server)));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] selectIncidents failed; returning empty", t);
             return List.of();
@@ -484,8 +487,8 @@ public final class McaReputationApi {
                                                                CommunityKey community, IncidentQuery query,
                                                                SpeakerContext speaker) {
         try {
-            return ReputationService.selectIncidents(server, player, community, query, speaker,
-                    gameTime(server));
+            return ReputationService.selectIncidents(server, player, canonical(server, community),
+                    query, speaker, gameTime(server));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] selectIncidents failed; returning empty", t);
             return List.of();
@@ -504,8 +507,12 @@ public final class McaReputationApi {
             if (server == null || villager == null) {
                 return Optional.empty();
             }
-            return resolveCommunity(villager).map(community -> new SpeakerContext(villager.getUUID(),
-                    CommunityResolver.isResident(server, community, villager.getUUID())));
+            UUID canonicalId = CanonicalActorIds.of(villager);
+            return resolveCommunity(villager).map(community -> {
+                CommunityKey resolved = canonical(server, community);
+                return new SpeakerContext(canonicalId,
+                        isResidentEntity(server, resolved, villager, canonicalId));
+            });
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] speakerContext failed; returning empty", t);
             return Optional.empty();
@@ -529,30 +536,8 @@ public final class McaReputationApi {
             if (!McaReputationConfig.conversationsIntegrationEnabled()) {
                 return Optional.empty();
             }
-            return dev.otectus.mcareputation.reputation.ReputationService
-                    .incident(server, player, community, incidentId)
-                    .flatMap(record -> {
-                        var definition = dev.otectus.mcareputation.incident.IncidentRegistry
-                                .getOrUnknown(record.type());
-                        if (record.isSuperseded() || !definition.gossip().isTellable()) {
-                            return Optional.<dev.otectus.mcareputation.api.ExternalGossipCandidate>empty();
-                        }
-                        long now = gameTime(server);
-                        var metadata = dev.otectus.mcareputation.reputation.ReputationService
-                                .communityMetadata(server, player, community, now);
-                        return Optional.of(new dev.otectus.mcareputation.api.ExternalGossipCandidate(
-                                record.id(),
-                                record.type(),
-                                record.createdGameTime(),
-                                record.ageTicks(now),
-                                community.asString(),
-                                metadata.name(),
-                                definition.gossip().tone().orElse(""),
-                                definition.gossip().phrase().orElse(""),
-                                dev.otectus.mcareputation.incident.IncidentDisplay
-                                        .gossipArguments(definition, record, playerName),
-                                record.currentContribution()));
-                    });
+            return ReputationService.gossipCandidate(server, player, canonical(server, community),
+                    incidentId, playerName, gameTime(server));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] gossipCandidate failed; returning empty", t);
             return Optional.empty();
@@ -577,8 +562,17 @@ public final class McaReputationApi {
                     || villager == null || community == null) {
                 return Optional.empty();
             }
-            return ReputationService.gossipStory(server, player, community, villager.getUUID(),
-                    CommunityResolver.isResident(server, community, villager.getUUID()), gameTime(server));
+            CommunityKey resolved = canonical(server, community);
+            UUID canonicalId = CanonicalActorIds.of(villager);
+            boolean resident = isResidentEntity(server, resolved, villager, canonicalId);
+            long now = gameTime(server);
+            Optional<GossipStory> story = ReputationService.gossipStory(server, player, resolved,
+                    canonicalId, resident, now);
+            if (story.isPresent() || canonicalId.equals(villager.getUUID())) {
+                return story;
+            }
+            return ReputationService.gossipStory(server, player, resolved,
+                    villager.getUUID(), resident, now);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] gossipStory failed; returning empty", t);
             return Optional.empty();
@@ -595,10 +589,17 @@ public final class McaReputationApi {
             if (community.isEmpty()) {
                 return false;
             }
-            return ReputationService.villagerKnows(server, player, community.get(), incident,
-                    villager.getUUID(),
-                    CommunityResolver.isResident(server, community.get(), villager.getUUID()),
-                    gameTime(server));
+            CommunityKey resolved = canonical(server, community.get());
+            UUID canonicalId = CanonicalActorIds.of(villager);
+            boolean resident = isResidentEntity(server, resolved, villager, canonicalId);
+            long now = gameTime(server);
+            if (ReputationService.villagerKnows(server, player, resolved, incident,
+                    canonicalId, resident, now)) {
+                return true;
+            }
+            return !canonicalId.equals(villager.getUUID())
+                    && ReputationService.villagerKnows(server, player, resolved, incident,
+                    villager.getUUID(), resident, now);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] villagerKnows failed; returning false", t);
             return false;
@@ -649,16 +650,17 @@ public final class McaReputationApi {
             if (server == null || player == null || villager == null || community == null) {
                 return OpinionResult.unavailable(OpinionResult.OpinionAvailability.UNRESOLVED);
             }
+            CommunityKey resolved = canonical(server, community);
             long gameTime = gameTime(server);
             // Targeted: only the community being asked about, not every community this player knows
             // (§5 F07). One villager wondering about you is no reason to age the rest of the world.
-            ReputationService.reconcileCommunity(server, player, community, gameTime);
+            ReputationService.reconcileCommunity(server, player, resolved, gameTime);
             var record = ReputationSavedData.get(server).player(player)
-                    .flatMap(playerRecord -> playerRecord.community(community));
+                    .flatMap(playerRecord -> playerRecord.community(resolved));
             if (record.isEmpty()) {
-                return uninformedOpinion(villager, community);
+                return uninformedOpinion(villager, resolved);
             }
-            boolean resident = CommunityResolver.isResident(server, community, villager);
+            boolean resident = CommunityResolver.isResident(server, resolved, villager);
             var opinion = dev.otectus.mcareputation.reputation.OpinionResolver.resolve(
                     record.get(), villager, resident, gameTime,
                     McaReputationConfig.minRumorDelayTicks(), McaReputationConfig.maxRumorDelayTicks(),
@@ -666,7 +668,7 @@ public final class McaReputationApi {
                     McaReputationConfig.opinionInvolvedPercent(),
                     McaReputationConfig.minimumScore(), McaReputationConfig.maximumScore());
             // The UUID overload has no entity to read a name from; the entity overload fills it in.
-            return OpinionResult.available(new VillagerOpinion(villager, "", community,
+            return OpinionResult.available(new VillagerOpinion(villager, "", resolved,
                     opinion.score(), ReputationTiers.getDefault().tierFor(opinion.score()).id(),
                     opinion.basis(), opinion.knownIncidents()));
         } catch (Throwable t) {
@@ -712,10 +714,19 @@ public final class McaReputationApi {
             if (community.isEmpty()) {
                 return OpinionResult.unavailable(OpinionResult.OpinionAvailability.UNRESOLVED);
             }
-            OpinionResult result = getVillagerOpinionDetailed(server, player, villager.getUUID(),
+            UUID canonicalId = CanonicalActorIds.of(villager);
+            OpinionResult result = getVillagerOpinionDetailed(server, player, canonicalId,
                     community.get());
+            if (!canonicalId.equals(villager.getUUID())
+                    && result.opinion().map(op -> op.basis() == VillagerOpinion.OpinionBasis.NONE).orElse(false)) {
+                OpinionResult raw = getVillagerOpinionDetailed(server, player, villager.getUUID(),
+                        community.get());
+                if (raw.opinion().map(op -> op.basis() != VillagerOpinion.OpinionBasis.NONE).orElse(false)) {
+                    result = raw;
+                }
+            }
             return new OpinionResult(result.availability(), result.opinion()
-                    .map(opinion -> new VillagerOpinion(opinion.villagerId(),
+                    .map(opinion -> new VillagerOpinion(canonicalId,
                             villager.getName().getString(), opinion.community(), opinion.opinion(),
                             opinion.tierId(), opinion.basis(), opinion.knownIncidents())));
         } catch (Throwable t) {
@@ -843,7 +854,8 @@ public final class McaReputationApi {
     public static Optional<ReceiptView> findReceipt(MinecraftServer server, String namespace, UUID player,
                                                     CommunityKey community, String operationKey) {
         try {
-            return ReputationService.findReceipt(server, namespace, player, community, operationKey);
+            return ReputationService.findReceipt(server, namespace, player,
+                    readOnlyCanonical(server, community), operationKey);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] findReceipt failed; returning empty", t);
             return Optional.empty();
@@ -859,7 +871,8 @@ public final class McaReputationApi {
     public static Optional<ReputationIncidentView> findIncident(MinecraftServer server, UUID player,
                                                                 CommunityKey community, UUID incidentId) {
         try {
-            return ReputationService.findIncidentView(server, player, community, incidentId);
+            return ReputationService.findIncidentView(server, player,
+                    readOnlyCanonical(server, community), incidentId);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] findIncident failed; returning empty", t);
             return Optional.empty();
@@ -978,7 +991,8 @@ public final class McaReputationApi {
     public static boolean hasTitle(MinecraftServer server, UUID player, ResourceLocation title,
                                    Optional<CommunityKey> community) {
         try {
-            return TitleService.hasTitle(server, player, title, community.orElse(null));
+            return TitleService.hasTitle(server, player, title,
+                    community.map(key -> readOnlyCanonical(server, key)).orElse(null));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] hasTitle failed; returning false", t);
             return false;
@@ -1014,7 +1028,7 @@ public final class McaReputationApi {
     public static Optional<String> highWaterTierId(MinecraftServer server, UUID player,
                                                    CommunityKey community, ResourceLocation ladder) {
         try {
-            return ReputationService.tierHighWater(server, player, community, ladder);
+            return ReputationService.tierHighWater(server, player, readOnlyCanonical(server, community), ladder);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] highWaterTierId failed; returning empty", t);
             return Optional.empty();
@@ -1097,9 +1111,10 @@ public final class McaReputationApi {
                 return ProfileQueryResult.unavailable(ProfileAvailability.UNRESOLVED,
                         "unresolved_target");
             }
-            reconcileForRead(server, player, community);
+            CommunityKey resolved = canonical(server, community);
+            reconcileForRead(server, player, resolved);
             return ProfileService.profile(McaReputationConfig.snapshot(),
-                    ReputationSavedData.get(server), player, community, gameTime(server), false);
+                    ReputationSavedData.get(server), player, resolved, gameTime(server), false);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] getProfileDetailed failed; returning "
                     + "unavailable", t);
@@ -1125,7 +1140,8 @@ public final class McaReputationApi {
                         "unresolved_target");
             }
             return ProfileService.profile(McaReputationConfig.snapshot(),
-                    ReputationSavedData.get(server), player, community, gameTime(server), true);
+                    ReputationSavedData.get(server), player, readOnlyCanonical(server, community),
+                    gameTime(server), true);
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] inspectStoredProfile failed; returning "
                     + "unavailable", t);
@@ -1194,8 +1210,24 @@ public final class McaReputationApi {
             // UUID overload's lookup resolves this same loaded entity and both then go through one
             // resolver; reading it here also answers correctly for a villager whose dimension is not
             // the community's.
-            return villagerProfile(server, player, villager.getUUID(), community.get(),
-                    VillagerProfileResolver.traits(villager));
+            CommunityKey resolved = canonical(server, community.get());
+            UUID canonicalId = CanonicalActorIds.of(villager);
+            boolean resident = isResidentEntity(server, resolved, villager, canonicalId);
+            VillagerProfileResolver.ObserverTraits traits = VillagerProfileResolver.traits(villager);
+            reconcileForRead(server, player, resolved);
+            ProfileQueryResult<VillagerProfileSnapshot> result = ProfileService.speakerProfile(
+                    McaReputationConfig.snapshot(), ReputationSavedData.get(server), player, resolved,
+                    SpeakerContext.of(canonicalId, resident), traits, gameTime(server));
+            if (!canonicalId.equals(villager.getUUID())
+                    && result.value().map(v -> v.knownIncidents() == 0).orElse(false)) {
+                ProfileQueryResult<VillagerProfileSnapshot> raw = ProfileService.speakerProfile(
+                        McaReputationConfig.snapshot(), ReputationSavedData.get(server), player, resolved,
+                        SpeakerContext.of(villager.getUUID(), resident), traits, gameTime(server));
+                if (raw.value().map(v -> v.knownIncidents() > 0).orElse(false)) {
+                    return raw;
+                }
+            }
+            return result;
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] getVillagerProfileDetailed(entity) failed; "
                     + "returning unavailable", t);
@@ -1213,10 +1245,11 @@ public final class McaReputationApi {
     private static ProfileQueryResult<VillagerProfileSnapshot> villagerProfile(MinecraftServer server,
             UUID player, UUID villager, CommunityKey community,
             VillagerProfileResolver.ObserverTraits traits) {
-        boolean resident = CommunityResolver.isResident(server, community, villager);
-        reconcileForRead(server, player, community);
+        CommunityKey resolved = canonical(server, community);
+        boolean resident = CommunityResolver.isResident(server, resolved, villager);
+        reconcileForRead(server, player, resolved);
         return ProfileService.speakerProfile(McaReputationConfig.snapshot(),
-                ReputationSavedData.get(server), player, community,
+                ReputationSavedData.get(server), player, resolved,
                 SpeakerContext.of(villager, resident), traits, gameTime(server));
     }
 
@@ -1242,9 +1275,10 @@ public final class McaReputationApi {
                 return ProfileQueryResult.unavailable(ProfileAvailability.UNRESOLVED,
                         "unresolved_target");
             }
-            reconcileForRead(server, player, community);
+            CommunityKey resolved = canonical(server, community);
+            reconcileForRead(server, player, resolved);
             return ProfileService.matches(McaReputationConfig.snapshot(),
-                    ReputationSavedData.get(server), player, community, query, gameTime(server));
+                    ReputationSavedData.get(server), player, resolved, query, gameTime(server));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] matchesProfile failed; returning unavailable", t);
             return ProfileQueryResult.unavailable(ProfileAvailability.ERROR, "internal_error");
@@ -1275,10 +1309,11 @@ public final class McaReputationApi {
                 return ProfileQueryResult.unavailable(ProfileAvailability.UNRESOLVED,
                         "unresolved_target");
             }
-            reconcileForRead(server, player, community);
+            CommunityKey resolved = canonical(server, community);
+            reconcileForRead(server, player, resolved);
             return ProfileService.matchesSpeaker(McaReputationConfig.snapshot(),
-                    ReputationSavedData.get(server), player, community, speaker, query,
-                    VillagerProfileResolver.traits(server, community,
+                    ReputationSavedData.get(server), player, resolved, speaker, query,
+                    VillagerProfileResolver.traits(server, resolved,
                             speaker == null ? null : speaker.speakerId()),
                     gameTime(server));
         } catch (Throwable t) {
@@ -1311,9 +1346,10 @@ public final class McaReputationApi {
                 return ProfileQueryResult.unavailable(ProfileAvailability.UNRESOLVED,
                         "unresolved_community");
             }
-            reconcileForRead(server, player, community.get());
+            CommunityKey resolved = canonical(server, community.get());
+            reconcileForRead(server, player, resolved);
             return ProfileService.matchesSpeaker(McaReputationConfig.snapshot(),
-                    ReputationSavedData.get(server), player, community.get(), speaker.get(), query,
+                    ReputationSavedData.get(server), player, resolved, speaker.get(), query,
                     VillagerProfileResolver.traits(villager), gameTime(server));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] matchesSpeakerProfile(entity) failed; "
@@ -1373,7 +1409,7 @@ public final class McaReputationApi {
                 return false;
             }
             return dev.otectus.mcareputation.state.ReputationSavedData.get(server)
-                    .isDecayImmune(community);
+                    .isDecayImmune(readOnlyCanonical(server, community));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] isDecayImmune failed; returning false", t);
             return false;
@@ -1530,6 +1566,31 @@ public final class McaReputationApi {
             McaReputation.LOGGER.debug("[MCA: Reputation] openReputationScreen failed; nothing shown", t);
             return false;
         }
+    }
+
+    private static CommunityKey canonical(@Nullable MinecraftServer server,
+                                          @Nullable CommunityKey community) {
+        if (server == null || community == null) {
+            return community;
+        }
+        return ReputationService.reconcileMergedCommunity(server, community, gameTime(server));
+    }
+
+    private static CommunityKey readOnlyCanonical(@Nullable MinecraftServer server,
+                                                  @Nullable CommunityKey community) {
+        if (server == null || community == null) {
+            return community;
+        }
+        return ReputationSavedData.get(server).resolveCommunityAlias(community);
+    }
+
+    private static boolean isResidentEntity(MinecraftServer server, CommunityKey community,
+                                            Entity villager, UUID canonicalId) {
+        if (CommunityResolver.isResident(server, community, canonicalId)) {
+            return true;
+        }
+        UUID rawId = villager.getUUID();
+        return !canonicalId.equals(rawId) && CommunityResolver.isResident(server, community, rawId);
     }
 
     /**

@@ -102,6 +102,38 @@ public final class OperationReceipts {
     }
 
     /**
+     * Re-keys all receipts filed against {@code from} onto {@code into} during village merge
+     * reconciliation (MR-003), keeping any existing receipt under the target key on collision.
+     */
+    public int remapCommunity(CommunityKey from, CommunityKey into) {
+        if (from == null || into == null || from.equals(into) || receipts.isEmpty()) {
+            return 0;
+        }
+        List<OperationReceipt> toMove = new ArrayList<>();
+        for (OperationReceipt receipt : receipts.values()) {
+            if (from.equals(receipt.community())) {
+                toMove.add(receipt);
+            }
+        }
+        if (toMove.isEmpty()) {
+            return 0;
+        }
+        int remapped = 0;
+        for (OperationReceipt receipt : toMove) {
+            receipts.remove(storageKey(receipt.producerNamespace(), from, receipt.operationKey()));
+            String targetKey = storageKey(receipt.producerNamespace(), into, receipt.operationKey());
+            if (!receipts.containsKey(targetKey)) {
+                OperationReceipt moved = new OperationReceipt(receipt.producerNamespace(),
+                        receipt.player(), into, receipt.operationKey(), receipt.outcome(),
+                        receipt.incidentId(), receipt.occurredGameTime(), receipt.recordedGameTime());
+                receipts.put(targetKey, moved);
+            }
+            remapped++;
+        }
+        return remapped;
+    }
+
+    /**
      * Drops receipts that fell out of the retention horizon, and anything still over the count budget.
      *
      * @param incidentRetained answers whether a receipt's incident is still in the ledger

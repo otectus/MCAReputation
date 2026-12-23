@@ -225,8 +225,13 @@ public final class CreditWindowTrackers {
                         subjectTracker == null ? 0 : subjectTracker.ordinal(acceptanceTime));
             }
         }
+        // MR-008: align peek() with consume()'s dropExpired() so an expired overflow latch never
+        // causes peek/consume staging mismatch or poisons PLAYER_GLOBAL across communities.
+        boolean effectiveOverflow = overflow
+                && (liveGroupCount(acceptanceTime) >= maxGroups()
+                || liveSubjectCount(acceptanceTime) >= maxSubjects());
         return new CreditWindow(groupOrdinal, subjectOrdinal,
-                overflow || groupOverflow || subjectOverflow);
+                effectiveOverflow || groupOverflow || subjectOverflow);
     }
 
     // ------------------------------------------------------------------
@@ -539,6 +544,65 @@ public final class CreditWindowTrackers {
         subjects.putAll(loaded.subjects);
         overflow = loaded.overflow;
         overflowSinceGameTime = loaded.overflowSinceGameTime;
+    }
+
+    /**
+     * Conservatively merges live counters from an absorbed village into this surviving community's
+     * trackers (MR-003), retiring expired entries first and summing live counts without freeing
+     * spent allowances.
+     */
+    public void mergeFrom(CreditWindowTrackers other, long acceptanceTime) {
+        if (other == null || other.isEmpty()) {
+            return;
+        }
+        dropExpired(acceptanceTime);
+        other.dropExpired(acceptanceTime);
+        for (Map.Entry<ResourceLocation, Tracker> entry : other.groups.entrySet()) {
+            Tracker incoming = entry.getValue();
+            if (incoming.expired(acceptanceTime)) {
+                continue;
+            }
+            Tracker existing = groups.get(entry.getKey());
+            if (existing == null) {
+                if (groups.size() >= maxGroups()) {
+                    recordOverflow(acceptanceTime, "group", entry.getKey().toString());
+                } else {
+                    groups.put(entry.getKey(), new Tracker(incoming.windowStart, incoming.windowTicks,
+                            incoming.count, incoming.watermark));
+                }
+            } else {
+                groups.put(entry.getKey(), combineTrackers(existing, incoming));
+            }
+        }
+        for (Map.Entry<String, Tracker> entry : other.subjects.entrySet()) {
+            Tracker incoming = entry.getValue();
+            if (incoming.expired(acceptanceTime)) {
+                continue;
+            }
+            Tracker existing = subjects.get(entry.getKey());
+            if (existing == null) {
+                if (subjects.size() >= maxSubjects()) {
+                    recordOverflow(acceptanceTime, "subject", entry.getKey());
+                } else {
+                    subjects.put(entry.getKey(), new Tracker(incoming.windowStart, incoming.windowTicks,
+                            incoming.count, incoming.watermark));
+                }
+            } else {
+                subjects.put(entry.getKey(), combineTrackers(existing, incoming));
+            }
+        }
+        if (other.overflow) {
+            recordOverflow(Math.max(acceptanceTime, other.overflowSinceGameTime), "merge", "absorbed");
+        }
+    }
+
+    private static Tracker combineTrackers(Tracker a, Tracker b) {
+        long start = Math.max(a.windowStart, b.windowStart);
+        long end = Math.max(a.windowEnd(), b.windowEnd());
+        long windowTicks = Math.max(1L, end - start);
+        int count = (int) Math.min((long) a.count + b.count, MAX_OCCURRENCES);
+        long watermark = Math.max(a.watermark, b.watermark);
+        return new Tracker(start, windowTicks, count, watermark);
     }
 
     /** A deep copy, for a caller that needs to compare before and after. */

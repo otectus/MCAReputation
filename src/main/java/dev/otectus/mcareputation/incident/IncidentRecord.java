@@ -170,6 +170,36 @@ public final class IncidentRecord {
                 boundDedupe(dedupeKey), delta, visibility, severity, subjects);
     }
 
+    /**
+     * Produces a copy of this incident re-homed onto {@code targetCommunity} for MCA village merge
+     * consolidation (MR-003), preserving every field, witness, context entry, lifecycle state, and
+     * frozen profile payload verbatim.
+     */
+    public IncidentRecord forMergedCommunity(CommunityKey targetCommunity) {
+        if (targetCommunity == null || targetCommunity.equals(this.community)) {
+            return this;
+        }
+        IncidentRecord copy = new IncidentRecord(id, type, player, targetCommunity,
+                createdGameTime, appliedGameTime, source, dedupeKey, baseDelta,
+                visibility, severity, subjects);
+        copy.witnesses.addAll(this.witnesses);
+        copy.context.putAll(this.context);
+        copy.status = this.status;
+        copy.settledDelta = this.settledDelta;
+        copy.currentContribution = this.currentContribution;
+        copy.updatedGameTime = this.updatedGameTime;
+        copy.decayElapsedTicks = this.decayElapsedTicks;
+        copy.lastReconciledGameTime = this.lastReconciledGameTime;
+        copy.profileElapsedTicks = this.profileElapsedTicks;
+        copy.lastProfileObservedGameTime = this.lastProfileObservedGameTime;
+        copy.profileEvidence = this.profileEvidence;
+        copy.pinned = this.pinned;
+        copy.superseded = this.superseded;
+        copy.supersededBy = this.supersededBy;
+        copy.storyRevision = this.storyRevision;
+        return copy;
+    }
+
     private static Optional<String> boundDedupe(Optional<String> raw) {
         if (raw == null) {
             return Optional.empty();

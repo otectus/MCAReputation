@@ -131,7 +131,7 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
         // §9.6: the new schema rejects duplicate JSON keys instead of taking the last value. The
         // pre-existing directories above keep Gson's behaviour, because tightening them would start
         // rejecting packs that load today.
-        loadStrict(resourceManager, FACETS, FacetDefinition.CODEC, problems, facets::put);
+        loadStrictFacets(resourceManager, FACETS, problems, facets::put);
         loadStrict(resourceManager, RECOGNITION_TIERS, RecognitionTierSet.CODEC, problems,
                 recognitionLadders::put);
         loadStrict(resourceManager, INCIDENT_PROFILES, IncidentProfileDefinition.CODEC, problems,
@@ -264,6 +264,41 @@ public final class ReputationReloadListener extends SimplePreparableReloadListen
     // ------------------------------------------------------------------
     // Parsing
     // ------------------------------------------------------------------
+
+    /** Loads facets strictly while warning on any retired MCA 7.6 personality aliases (MR-006). */
+    private static void loadStrictFacets(ResourceManager resourceManager, String directory,
+                                         List<ReputationContentValidator.Problem> problems,
+                                         BiConsumer<ResourceLocation, FacetDefinition> sink) {
+        for (Map.Entry<ResourceLocation, Resource> entry
+                : resourceManager.listResources(directory, path -> path.getPath().endsWith(".json")).entrySet()) {
+            ResourceLocation file = entry.getKey();
+            ResourceLocation id = toDefinitionId(file, directory);
+            if (id == null) {
+                problems.add(ReputationContentValidator.Problem.error("could not derive an id from " + file));
+                continue;
+            }
+            try (BufferedReader reader = entry.getValue().openAsReader()) {
+                DataResult<JsonElement> json = StrictJson.parse(reader);
+                json.result().ifPresent(element -> {
+                    if (element.isJsonObject()) {
+                        JsonElement overrides = element.getAsJsonObject().get("personality_overrides");
+                        if (overrides != null && overrides.isJsonObject()) {
+                            ReputationContentValidator.warnLegacyPersonalityAliases(
+                                    id, overrides.getAsJsonObject().keySet(), problems);
+                        }
+                    }
+                });
+                DataResult<FacetDefinition> parsed =
+                        json.flatMap(element -> FacetDefinition.CODEC.parse(JsonOps.INSTANCE, element));
+                parsed.resultOrPartial(error -> problems.add(
+                                ReputationContentValidator.Problem.error(file + ": " + error)))
+                        .ifPresent(value -> sink.accept(id, value));
+            } catch (Throwable t) {
+                problems.add(ReputationContentValidator.Problem.error(
+                        file + ": " + t.getClass().getSimpleName() + " " + t.getMessage()));
+            }
+        }
+    }
 
     /** §9.6: the new schema's loader — identical, except that duplicate JSON keys are rejected. */
     private static <T> void loadStrict(ResourceManager resourceManager, String directory, Codec<T> codec,

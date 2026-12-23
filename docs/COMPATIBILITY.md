@@ -39,7 +39,7 @@ All suite integrations are optional and ordered cleanly (`MCA` → `MCA: Reputat
 - **Double-detection prevention (`CoreIncidentAuthority`):** Both mods watch villager harm. MCA: Crime claims `MCA_VILLAGER_ASSAULT` and `MCA_VILLAGER_KILL`, causing MCA: Reputation's native hooks for those kinds to stand down while Crime files the exact same canonical incident types (`villager_assaulted`, `villager_killed`) through the API.
 - **Undeclared authority safeguard:** `coreAuthorityUndeclaredKinds` (default `ASSAULT_KILL_ONLY`) prevents older or undeclared authorities from suppressing the four newer core deeds (`villager_rescued`, `villager_cured`, `raid_repelled`, `player_killed_in_village`).
 - **Lawful-combat exemptions (`CoreIncidentExemptions`):** Since `0.6.1`, `incident_exemptions_v1` lets Crime exempt lawful combat (such as defending yourself against a thief) even when Reputation's native assault/kill hooks are active.
-- **Switching Crime off:** `enableCrimeIntegration = false` refuses `mcacrime:*`-sourced writes, but does not withdraw Crime's detection claim — disable Crime's own reputation setting if you want Reputation to resume detecting villager harm.
+- **Switching Crime off & safe integration probes (`0.7.1+`):** `enableCrimeIntegration = false` refuses `mcacrime:*`-sourced writes, but does not withdraw Crime's detection claim — disable Crime's own reputation setting if you want Reputation to resume detecting villager harm. Since `0.7.1`, companions can query `McaReputationApi.isIntegrationEnabled(@Nullable ResourceLocation source)` without constructing a server context, and null-server/null-argument `resolve(...)` calls return `DISABLED` or `INVALID` cleanly instead of logging NPE traces (`0.7.2` aligns Forge artifact versioning cleanly with `0.7.1` behavior).
 
 ### MCA: Kingdoms (`mcakingdoms` / legacy `ultima_kingdoms`)
 
@@ -86,9 +86,9 @@ MCA: Reputation (`0.6.2+`) includes a dedicated optional adapter over **Townstea
 
 | Aspect | 1.20.1 Forge (Canonical) | 1.21.1 NeoForge | 26.2 Fabric |
 |---|---|---|---|
-| **Current Mod Version** | `0.6.6` | `0.6.6` | `0.5.0` |
+| **Current Mod Version** | `0.7.3` *(Stoneborn/parchment Standing UI since `0.7.0`)* | `0.7.3` | `0.5.0` *(in-repo Fabric port)* |
 | **Loader & Java** | Forge `47.4.10+` · Java 17 | NeoForge `21.1.249+` · Java 21 | Fabric Loader `>=0.19.5` · Java 25 |
-| **Mandatory Deps** | MCA Reborn `[7.6,8)` | MCA Reborn `[7.7,8)` (audited `7.7.36-beta.3`) | MCA Reborn `>=8.1.11`, Fabric API, Forge Config API Port `>=26.2.1` |
+| **Mandatory Deps** | MCA Reborn `[7.6,8)` (probed through `7.7.6`) | MCA Reborn `[7.7,8)` (audited `7.8.5`) | MCA Reborn `>=8.1.11`, Fabric API, Forge Config API Port `>=26.2.1` |
 | **API / Wire / Save Format** | API v1 · Protocol `"5"` · Save Format `4` | API v2 · Protocol `"6"` · Save Format `4` | API v3 · Wire Gen `5` (config handshake) · Save Format `2` |
 | **Public Profiles (`0.6.0`)** | Yes | Yes | Not yet |
 | **Standing Journal (`0.6.1`)** | Yes | Yes (parity) | Not yet |

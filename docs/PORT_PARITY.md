@@ -7,13 +7,14 @@ as **pending** (owed, not yet ported), **not ported** (a recorded decision), or 
 of both working trees on 2026-09-28; updated 2026-09-30 for the audit remediation below, and again
 the same day when this branch took the rest of 0.6.1 (the standing journal); updated 2026-11-01 for 0.6.2
 (Townstead 0.8.0 compatibility, first stage); updated 2026-12-05 for 0.6.3 / 0.6.4 / 0.6.5 parity; and
-updated 2026-12-13 for full 0.6.6 / 0.7.0 parity.
+updated 2026-12-05 for 0.6.3 / 0.6.4 / 0.6.5 parity; updated 2026-12-13 for full 0.6.6 / 0.7.0
+parity; and updated 2026-12-23 for 0.7.3 (0.7.1 / 0.7.2 and the MCA 7.7.6 / 7.8.5 compatibility audit fixes).
 
 ## Numbers
 
 | | Forge 1.20.1 | This port |
 |---|---|---|
-| `mod_version` | 0.7.0 | 0.7.0 |
+| `mod_version` | 0.7.3 | 0.7.3 |
 | Save format (`ReputationSavedData.FORMAT_VERSION`) | 4 (adds the standing journal) | 4, the same bytes |
 | Network protocol (`ReputationNetwork.PROTOCOL_VERSION`) | `"5"` | `"6"` |
 | API version (`getApiVersion()`) | 1 | 2 (every NeoForge sibling's Reputation bridge requires 2) |
@@ -72,9 +73,9 @@ the second table, and fails on anything else. It skips in a clone of this branch
 | The compile-only api.v1 jar | Extracted from the published jar, SHA-256 `518609f3…` | Built from source commit `c0c1634` (the checked-in variant is Townstead's 1.21.1-neoforge Stonecutter target), Java 21, against this classpath; SHA-256 `e748c3a5…`; the same 134 classes as the published Forge package | No NeoForge Townstead 0.8.0 is published to extract from |
 | The published jar the probe and extraction read | Resolved from Modrinth (`maven.modrinth:townstead`) | Opt-in, `-PtownsteadPublishedJar=<jar>` | None is published. Resolving one automatically would fail the build the day it appears, before anyone has pinned its SHA-1 |
 | Per-loader pins | `townstead_version=0.8.0+1.20.1`, `townstead_artifact_sha1=b64727e8…`, `townstead_mca_pin=7.7.1-beta.5+1.20.1` | `0.8.0+1.21.1`, empty, `7.7.37+1.21.1` (from Townstead's own gradle.properties at `c0c1634`) | Each loader's Townstead target |
-| MCA verification | `McaReflectProbeTest` over `mca_probe_versions`, now with 7.7.1-beta.5 | The audited-member binding (`McaBinaryAbiTest`, `mca_jar_sha256`) on 7.7.36-beta.3; the probe's MCA-pin check compares Townstead's pin with `mca_version` | This branch's existing binding model; 7.7.37 is unpublished |
+| MCA verification | `McaReflectProbeTest` over `mca_probe_versions` (`7.6.20`..`7.7.6+1.20.1`) | `McaBinaryAbiTest` in MCA-hiding isolated classloaders over `mca_probe_versions` (`7.7.13`..`7.8.5+1.21.1`, pinned to `7.8.5+1.21.1` SHA-256 `78da449b…`) | Loader-specific MCA artifacts (`runtimeOnly` on both loaders) |
 | How the tests load api.v1 | The vendored jar on the test classpath | `townsteadApiTestJar`, the vendored jar marked `FMLModType: GAMELIBRARY`, `testRuntimeOnly` | FML's game layer would otherwise reject its Minecraft types (a loader-constraint error), as MCA: Quests' port found |
-| `/mcareputation debug integrations` | Does not exist | Also lists `kingdoms=` and `townstead=` | This branch's own diagnostic; `kingdoms` had been missing from it since the 0.6.1 rename |
+| `/mcareputation debug integrations` | Ported 2026-12-23 (MR-010); prints API version, all 6 integration switches, and registered core-incident authorities | Lists API version, all 6 integration switches, and registered core-incident authorities | Full command parity across both loaders |
 | Port-only tests | — | `ForgeTreeParityTest`, `LocaleParityTest`, and the Townstead cases in `ConfigParityTest` and `NeoForgeMetadataTest` | They lock this branch to Forge; Forge has nothing to lock against |
 | Wording that names the loader | | `CONFIG.md`, `README.md`, `CURSEFORGE.md` and `docs/TOWNSTEAD.md` add that no NeoForge Townstead 0.8 is published | Accuracy |
 
@@ -163,6 +164,27 @@ The NeoForge counterpart of the tuple in the Forge repository's `docs/FAMILY_COM
 - **`StonebornGuiThemeTest`:** `2` tests run, `0` failed.
 - **`tools/generate_cinematic_reputation_textures.py --check`:** passed (`e61b4c75331e`, `blue_pixels=0`, `edge_touches=[]`).
 - **`check_mod.py --only content`:** `0 errors, 0 warnings, 0 notes`.
+
+## Forge 0.7.3 (0.7.1 / 0.7.2 & MCA 7.7.6 / 7.8.5 Compatibility Audit) Parity (2026-12-23)
+
+| Change | Forge 1.20.1 | NeoForge 1.21.1 |
+|---|---|---|
+| **0.7.1 / 0.7.2:** `McaReputationApi.isIntegrationEnabled`, `StandingBaseline`, `deliverStandingEffect`, updated docs | Shipped (`API_VERSION = 1`) | Shipped (`API_VERSION = 2`) |
+| **MR-001:** Post-mitigation assault detection | Switched from `LivingHurtEvent` to `LivingDamageEvent` (`isEffectiveHit`, `isRecordableAssault`, `DamageHookTest`) | Already on `LivingDamageEvent.Post` + `getNewDamage()` |
+| **MR-002:** Cross-dimension home village resolution (MCA 7.8.5 `Residency#getHomeVillage()`) | `CommunityResolver` cross-dim home & bed lookup + server-level metadata refresh | Identical |
+| **MR-003:** MCA village merge reconciliation (`absorbedVillageIds`, `resolveResidentVillage`, persisted `mergedCommunities` aliases, `/mcareputation merge <from> <into>`) | Implemented & tested (`CommunityMergeTest`) | Identical |
+| **MR-004:** MCA target pins (`7.7.6+1.20.1` / `7.8.5+1.21.1`) & isolated ABI probing | `mca_version=7.7.6+1.20.1`, 13-jar `McaReflectProbeTest` + empty-jar isolation check | `mca_version=7.8.5+1.21.1` (`runtimeOnly`), `McaHidingLoader` in `McaBinaryAbiTest` + 8-jar probe fleet (`7.7.13`..`7.8.5`, including `7.8.4` and `7.8.5`) |
+| **MR-006:** `FacetDefinition` namespace stripping & MCA 7.6 personality aliases (`grumpy->crabby`, `shy->introverted`, `lazy->relaxed`, `witty->upbeat`) + retired `athletic` warnings | Implemented & tested | Identical |
+| **MR-007:** Publishing reconciliation gate on `gossipCandidate` & `gossipStory` | Implemented & tested (`ReadPublicationTest`) | Identical |
+| **MR-008:** `CreditWindowTrackers.peek` vs `consume` overflow & `PLAYER_GLOBAL` expiry fix | Implemented & tested (`RepeatCreditSubjectResolutionTest`) | Identical |
+| **MR-009:** Pre-`SpawnQueue` vanilla `ZombieVillager` cure handling | Implemented & tested (`DamageHookTest`) | Identical |
+| **MR-010:** `/mcareputation debug integrations` parity | Ported to Forge (`CommandTreeTest`, `docs/COMMANDS.md`) | Already present (`CommandTreeTest`) |
+| **MR-011:** Complete `mcamobcompat_hostile` filtering in `ReputationNetwork` | Implemented & tested | Identical |
+| **MR-013:** O(1) `ReputationSavedData` metadata index & MCA `hasUnreadableSavedData()` warnings | Implemented & tested (`CommunityNameResolutionTest`) | Identical |
+| **MR-014:** Cached `McaScreenCompat` superclass field lookup + MCA villager guard + `PORT_PARITY.md` refresh | Implemented & tested | Identical |
+| **XM-002:** `EntityInteractSpecific` + `EntityInteract` with 1-tick `(player, entity, hand)` dedup | Implemented & tested (`StandingButtonLayoutTest`) | Implemented & tested (`StandingButtonLayoutTest`) |
+| **XM-010:** Cached collision-avoiding `InteractScreen` corner button stacking (`y -= h + 2` up to `height / 2`) | Implemented & tested (`StandingButtonLayoutTest`) | Identical |
+| **XM-014:** Canonical bridged actor ID resolution (`CanonicalActorIds` with raw-UUID read fallbacks) | Implemented & tested | Identical |
 
 ## 2026-09-30 audit remediation (Forge `AUDIT.md`)
 

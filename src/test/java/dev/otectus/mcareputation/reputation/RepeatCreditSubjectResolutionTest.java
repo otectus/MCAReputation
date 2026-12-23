@@ -12,6 +12,7 @@ import dev.otectus.mcareputation.incident.IncidentRegistry;
 import dev.otectus.mcareputation.incident.IncidentSubject;
 import dev.otectus.mcareputation.incident.IncidentVisibility;
 import dev.otectus.mcareputation.profile.ProfileRegistryBundle;
+import dev.otectus.mcareputation.state.CreditWindowTrackers;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -141,5 +143,62 @@ class RepeatCreditSubjectResolutionTest {
         assertEquals(5_000, second.effectiveBp());
         assertEquals(1, second.groupOrdinal());
         assertEquals(CreditDecision.Reason.GROUP_SCHEDULE, second.reason());
+    }
+
+    /** MR-008: peek() and consume() must agree on overflow after all saturated windows expire. */
+    @Test
+    void peekAndConsumeAgreeAfterOverflowOnceWindowsExpire() {
+        CreditWindowTrackers trackers = ctx.data.getOrCreatePlayer(TestFixtures.PLAYER_B)
+                .getOrCreate(TestFixtures.OVERWORLD_7).creditTrackers();
+        long window = 1_000L;
+        for (int i = 0; i <= ReputationBounds.MAX_CREDIT_GROUP_TRACKERS; i++) {
+            trackers.consume(ResourceLocation.fromNamespaceAndPath("mcareputation", "grp_" + i),
+                    window, Optional.empty(), false, 100L);
+        }
+        assertTrue(trackers.isOverflowing(), "exceeding MAX_CREDIT_GROUP_TRACKERS latches overflow");
+
+        ResourceLocation fresh = ResourceLocation.fromNamespaceAndPath("mcareputation", "fresh_group");
+        CreditWindowTrackers.CreditWindow livePeek = trackers.peek(fresh, Optional.empty(), false, 500L);
+        assertTrue(livePeek.capacityOverflow());
+
+        long afterExpiry = 2_000L;
+        CreditWindowTrackers.CreditWindow expiredPeek = trackers.peek(fresh, Optional.empty(), false, afterExpiry);
+        assertFalse(expiredPeek.capacityOverflow(),
+                "peek must not report overflow once all groups have expired at now");
+        CreditWindowTrackers.CreditWindow consumed = trackers.consume(fresh, window, Optional.empty(),
+                false, afterExpiry);
+        assertEquals(expiredPeek, consumed,
+                "staging peek() and commit consume() must agree so no staging mismatch occurs");
+        assertFalse(trackers.isOverflowing());
+    }
+
+    /** MR-008: Expired overflow in Community A must not poison PLAYER_GLOBAL credit in Community B. */
+    @Test
+    void expiredOverflowInCommunityADoesNotPoisonPlayerGlobalInCommunityB() {
+        IncidentRegistry.replaceAll(Map.of(TestFixtures.ASSAULT,
+                TestFixtures.definition(10, IncidentVisibility.VILLAGE, DecayPolicy.NONE, TestFixtures.PROFILE)));
+        CreditPolicy globalPolicy = new CreditPolicy(
+                ResourceLocation.fromNamespaceAndPath("mcareputation", "global_overflow_test"),
+                1_000L,
+                List.of(10_000, 5_000, 0), 0,
+                CreditPolicy.Scope.PLAYER_GLOBAL,
+                Optional.empty());
+        TestFixtures.publishProfile(TestFixtures.profile(TestFixtures.CREDIT_POLICY),
+                globalPolicy, Map.of(TestFixtures.FACET, TestFixtures.facet()));
+
+        CreditWindowTrackers communityA = ctx.data.getOrCreatePlayer(TestFixtures.PLAYER_A)
+                .getOrCreate(TestFixtures.OVERWORLD_3).creditTrackers();
+        for (int i = 0; i <= ReputationBounds.MAX_CREDIT_GROUP_TRACKERS; i++) {
+            communityA.consume(ResourceLocation.fromNamespaceAndPath("mcareputation", "sat_" + i),
+                    1_000L, Optional.empty(), false, 100L);
+        }
+        assertTrue(communityA.isOverflowing());
+
+        ReputationResult result = recordDeed(TestFixtures.NETHER_3, "global:after-expiry", List.of(), 2_000L);
+        assertTrue(result.applied());
+        CreditDecision decision = decisionOf(TestFixtures.NETHER_3, 0);
+        assertEquals(CreditDecision.Reason.FULL_CREDIT, decision.reason(),
+                "expired overflow in an unreconciled community must not suppress PLAYER_GLOBAL credit");
+        assertEquals(10_000, decision.effectiveBp());
     }
 }

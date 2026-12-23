@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -63,6 +64,81 @@ public record FacetDefinition(
     /** Bounded authoring surface for personality sensitivity (§9.2, §13.2). */
     public static final int MAX_PERSONALITY_OVERRIDES = 32;
     public static final int MAX_PERSONALITY_ID_LENGTH = 48;
+
+    /**
+     * Legacy MCA 7.6 personality names that MCA 7.7+ replaced (MR-006).
+     * Mapped to their closest MCA 7.7+ canonical bare personality ids so legacy datapacks continue
+     * matching without silently becoming dead entries.
+     */
+    public static final Map<String, String> LEGACY_PERSONALITY_ALIASES = Map.of(
+            "grumpy", "crabby",
+            "shy", "introverted",
+            "lazy", "relaxed",
+            "witty", "upbeat");
+
+    /**
+     * MCA 7.6 personality names that have no direct 7.7+ Personality equivalent (e.g. {@code athletic}
+     * was removed from MCA's Personality registry in 7.7+). Retained for validation warnings.
+     */
+    public static final Set<String> RETIRED_PERSONALITIES = Set.of("athletic");
+
+    /**
+     * Strips any leading resource namespace ({@code "mca:upbeat"} -> {@code "upbeat"}) and lowercases
+     * without applying legacy aliases.
+     */
+    public static String stripPersonalityNamespace(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.strip().toLowerCase(Locale.ROOT);
+        int colon = value.indexOf(':');
+        if (colon >= 0) {
+            value = value.substring(colon + 1);
+        }
+        return value;
+    }
+
+    /**
+     * Canonicalizes a personality id or authored {@code personality_overrides} key to the bare
+     * lowercase MCA 7.7+ id, stripping namespaces and mapping retired MCA 7.6 aliases (MR-006).
+     */
+    public static String normalizePersonalityKey(String raw) {
+        String bare = stripPersonalityNamespace(raw);
+        if (bare.isEmpty()) {
+            return "";
+        }
+        return LEGACY_PERSONALITY_ALIASES.getOrDefault(bare, bare);
+    }
+
+    private static final Codec<Map<String, Integer>> PERSONALITY_OVERRIDES_CODEC =
+            Codec.unboundedMap(Codec.STRING, Codec.INT).flatXmap(
+                    FacetDefinition::normalizeOverrides,
+                    DataResult::success);
+
+    private static DataResult<Map<String, Integer>> normalizeOverrides(Map<String, Integer> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return DataResult.success(Map.of());
+        }
+        Map<String, Integer> out = new TreeMap<>();
+        for (Map.Entry<String, Integer> entry : raw.entrySet()) {
+            String rawKey = entry.getKey();
+            Integer weight = entry.getValue();
+            if (rawKey == null || weight == null) {
+                continue;
+            }
+            String normalized = normalizePersonalityKey(rawKey);
+            if (normalized.isEmpty() || normalized.length() > MAX_PERSONALITY_ID_LENGTH) {
+                return DataResult.error(() -> "personality_overrides key '" + rawKey
+                        + "' must be 1.." + MAX_PERSONALITY_ID_LENGTH + " characters after normalisation");
+            }
+            Integer previous = out.putIfAbsent(normalized, weight);
+            if (previous != null && !previous.equals(weight)) {
+                return DataResult.error(() -> "personality_overrides keys collide on normalized personality '"
+                        + normalized + "' with conflicting weights " + previous + " and " + weight);
+            }
+        }
+        return DataResult.success(out);
+    }
 
     /**
      * The inclusive display range of a facet value. §9.6: a subrange of -100..100 that contains zero,
@@ -127,7 +203,7 @@ public record FacetDefinition(
                             .forGetter(FacetDefinition::labelMinEvidence),
                     StrictCodecs.strictOptional(Codec.INT, "opinion_weight_bp", 0)
                             .forGetter(FacetDefinition::opinionWeightBp),
-                    StrictCodecs.strictOptional(Codec.unboundedMap(Codec.STRING, Codec.INT),
+                    StrictCodecs.strictOptional(PERSONALITY_OVERRIDES_CODEC,
                                     "personality_overrides", Map.of())
                             .forGetter(FacetDefinition::personalityOverrides)
             ).apply(instance, FacetDefinition::new))
@@ -142,7 +218,7 @@ public record FacetDefinition(
         if (personalityOverrides != null) {
             personalityOverrides.forEach((personality, weight) -> {
                 if (personality != null && weight != null) {
-                    normalized.put(personality.strip().toLowerCase(Locale.ROOT), weight);
+                    normalized.put(normalizePersonalityKey(personality), weight);
                 }
             });
         }
@@ -208,7 +284,7 @@ public record FacetDefinition(
         if (personality == null || personality.isBlank()) {
             return opinionWeightBp;
         }
-        return personalityOverrides.getOrDefault(personality.strip().toLowerCase(Locale.ROOT),
+        return personalityOverrides.getOrDefault(normalizePersonalityKey(personality),
                 opinionWeightBp);
     }
 

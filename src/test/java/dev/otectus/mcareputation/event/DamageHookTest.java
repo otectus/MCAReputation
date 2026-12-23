@@ -95,4 +95,17 @@ class DamageHookTest {
         AssaultTracker.sweep(2_000L, 100);
         assertEquals(0, AssaultTracker.size());
     }
+
+    /** MR-009: Vanilla Villager outcome qualifies when MCA is available and entity is not hostile. */
+    @Test
+    void qualifyingCureOutcomeHandlesVanillaVillagerAndExcludesHostiles() {
+        assertTrue(ReputationDeedEvents.isQualifyingCureOutcome(true, false, false, true));
+        assertTrue(ReputationDeedEvents.isQualifyingCureOutcome(false, false, true, true));
+        assertFalse(ReputationDeedEvents.isQualifyingCureOutcome(false, false, true, false),
+                "without MCA available, a vanilla villager cure cannot belong to an MCA village");
+        assertFalse(ReputationDeedEvents.isQualifyingCureOutcome(true, true, false, true),
+                "hostile mobcompat entities must never grant villager cure reputation");
+        assertFalse(ReputationDeedEvents.isQualifyingCureOutcome(false, true, true, true));
+        assertFalse(ReputationDeedEvents.isQualifyingCureOutcome(false, false, false, true));
+    }
 }

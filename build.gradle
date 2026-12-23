@@ -111,7 +111,9 @@ dependencies {
     //
     // NOTE: no Architectury dependency, deliberately (spec 9.1). MCA 1.21.1 dropped it entirely
     // and this mod contains no Architectury reference of any kind.
-    implementation("net.conczin.mca:mca-neoforge:${mca_version}") {
+    // Reflection-only at compile time (MR-004): MCA stays runtimeOnly so no MCA type can ever
+    // sneak into compileClasspath while runClient/runServer/test still exercise the real jar.
+    runtimeOnly("net.conczin.mca:mca-neoforge:${mca_version}") {
         transitive = false
     }
 
@@ -140,10 +142,8 @@ test {
     // OptionalClassloadTest, NeoForgePortLintTest) cannot reach src/ through a relative path.
     systemProperty 'mcareputation.projectRoot', project.projectDir.absolutePath
 
-    // The exact MCA artifact this build compiled against, for McaBinaryAbiTest. Resolved lazily so a
-    // checkout that cannot reach the Conczin Maven still runs every other test: the property is then
-    // absent and the ABI audit disables itself rather than failing.
-    systemProperty 'mcareputation.mcaJar', providers.provider { mcaJarFile()?.absolutePath ?: '' }.get()
+    // The exact MCA artifact on the runtime classpath, resolved at execution time in doFirst below
+    // (never during configuration, so ModDevGradle can finish wiring runtimeClasspath first).
     // Digest of the artifact the surface in McaReflect was audited against. Empty until filled in;
     // the audit then skips the identity check rather than pinning to nothing. See gradle.properties.
     systemProperty 'mcareputation.mcaJarSha256', project.findProperty('mca_jar_sha256') ?: ''
@@ -153,17 +153,29 @@ test {
     systemProperty 'mcareputation.regenerateFixtures',
             System.getProperty('mcareputation.regenerateFixtures', 'false')
 
+    // Detached configurations for McaBinaryAbiTest multi-version MCA probing (MR-004).
+    // Each version gets its own non-transitive configuration so Gradle never conflates them.
+    def probeVersions = (project.findProperty('mca_probe_versions') ?: mca_version)
+            .toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+    def probeConfigs = probeVersions.withIndex().collect { versionString, idx ->
+        def cfg = configurations.detachedConfiguration(
+                dependencies.create("net.conczin.mca:mca-neoforge:${versionString}") {
+                    transitive = false
+                })
+        cfg.transitive = false
+        cfg
+    }
+
     // TownsteadBindingProbeTest, with the same properties the Forge branch passes. The published jar is
     // opt-in here (see townsteadPublishedJar); without one the published-artifact checks skip and the
-    // vendored jar and its source pin are checked. The MCA builds the binding is verified against are this
-    // branch's audited mca_version, the counterpart of Forge's mca_probe_versions.
+    // vendored jar and its source pin are checked.
     systemProperty 'mcareputation.townstead.published', townsteadPublishedJar?.absolutePath ?: ''
     systemProperty 'mcareputation.townstead.version', townstead_version
     systemProperty 'mcareputation.townstead.sha1', townstead_artifact_sha1
     systemProperty 'mcareputation.townstead.mcaPin', townstead_mca_pin
     systemProperty 'mcareputation.townstead.apiJar', townsteadApiJar.absolutePath
     systemProperty 'mcareputation.townstead.sourceCommit', townstead_source_commit
-    systemProperty 'mcareputation.probe.versions', mca_version
+    systemProperty 'mcareputation.probe.versions', probeVersions.join(',')
 
     // ForgeTreeParityTest compares the 0.6.2 Townstead work with the Forge tree this branch mirrors, where the
     // family keeps it (../../MCAReputation, or -PforgeTree=<dir>). A clone of this branch alone skips it.
@@ -173,6 +185,19 @@ test {
         if (townsteadPublishedJar != null && !townsteadPublishedJar.isFile()) {
             throw new GradleException("-PtownsteadPublishedJar=${townsteadPublishedJar} is not a readable jar.")
         }
+        systemProperty 'mcareputation.mcaJar', mcaJarFile()?.absolutePath ?: ''
+        def resolvedJars = []
+        probeConfigs.each { cfg ->
+            try {
+                cfg.incoming.artifactView { view -> view.lenient = true }.files.each { f ->
+                    if (f.isFile()) {
+                        resolvedJars << f.absolutePath
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        systemProperty 'mcareputation.probe.jars', resolvedJars.join(File.pathSeparator)
     }
 }
 
@@ -329,7 +354,7 @@ tasks.register('buildTownsteadApi', Jar) {
  */
 File mcaJarFile() {
     try {
-        return configurations.compileClasspath.incoming.artifactView { view ->
+        return configurations.runtimeClasspath.incoming.artifactView { view ->
             view.lenient = true
         }.artifacts.artifacts.find { artifact ->
             artifact.id.componentIdentifier.hasProperty('module')
@@ -347,7 +372,7 @@ tasks.register('mcaJarInfo') {
     doLast {
         def jar = mcaJarFile()
         if (jar == null) {
-            logger.lifecycle('mcaJarInfo: mca-neoforge did not resolve on the compile classpath.')
+            logger.lifecycle('mcaJarInfo: mca-neoforge did not resolve on the runtime classpath.')
             return
         }
         def digest = java.security.MessageDigest.getInstance('SHA-256')

@@ -32,6 +32,7 @@ import dev.otectus.mcareputation.community.CommunityKey;
 import dev.otectus.mcareputation.credit.CreditDecision;
 import dev.otectus.mcareputation.credit.CreditPolicy;
 import dev.otectus.mcareputation.community.CommunityResolver;
+import dev.otectus.mcareputation.compat.McaCompat;
 import dev.otectus.mcareputation.compat.McaReflect;
 import dev.otectus.mcareputation.compat.townstead.TownsteadBinding;
 import dev.otectus.mcareputation.compat.townstead.TownsteadBridge;
@@ -189,6 +190,7 @@ public final class ReputationCommand {
                 .then(buildExport())
                 .then(buildTop())
                 .then(buildCommunity())
+                .then(buildMerge())
                 .then(buildValidate())
                 .then(buildReload())
                 .then(buildMigrate())
@@ -1342,6 +1344,14 @@ public final class ReputationCommand {
                 + (McaReflect.isAvailable() ? "active" : "UNAVAILABLE")
                 + " (root " + McaReflect.root() + ", " + McaReflect.installedMca() + ")")
                 .withStyle(McaReflect.isAvailable() ? ChatFormatting.DARK_GRAY : ChatFormatting.RED), false);
+        CommunityResolver.levelOf(server, community).ifPresent(level -> {
+            if (McaCompat.hasUnreadableSavedData(level)) {
+                source.sendSuccess(() -> Component.literal("  WARNING: MCA VillageManager in "
+                        + level.dimension().location()
+                        + " reports unreadable saved data; village resolution is degraded")
+                        .withStyle(ChatFormatting.YELLOW), false);
+            }
+        });
         return snapshot.map(ReputationSnapshot::score).orElse(0);
     }
 
@@ -1958,7 +1968,56 @@ public final class ReputationCommand {
         source.sendSuccess(() -> Component.literal("known communities: " + known.size()), false);
         known.stream().limit(30).forEach(key -> source.sendSuccess(() ->
                 Component.literal("  " + key.asString()).withStyle(ChatFormatting.DARK_GRAY), false));
+        for (ServerLevel level : server.getAllLevels()) {
+            if (McaCompat.hasUnreadableSavedData(level)) {
+                source.sendSuccess(() -> Component.literal("WARNING: MCA VillageManager in "
+                        + level.dimension().location()
+                        + " reports unreadable saved data; village lookup and merge resolution are degraded")
+                        .withStyle(ChatFormatting.YELLOW), false);
+            }
+        }
         return known.size();
+    }
+
+    /**
+     * Operator recovery command for consolidating an absorbed village community into its surviving
+     * village community (MR-003). Permission level 3, matching other store-wide mutations.
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> buildMerge() {
+        return Commands.literal("merge")
+                .requires(source -> source.hasPermission(3))
+                .then(Commands.argument("from", CommunityArgument.community())
+                        .suggests(COMMUNITY_SUGGESTIONS)
+                        .then(Commands.argument("into", CommunityArgument.community())
+                                .suggests(COMMUNITY_SUGGESTIONS)
+                                .executes(ctx -> mergeCommunities(ctx,
+                                        resolveCommunity(ctx, CommunityArgument.getCommunity(ctx, "from")),
+                                        resolveCommunity(ctx, CommunityArgument.getCommunity(ctx, "into"))))));
+    }
+
+    private static int mergeCommunities(CommandContext<CommandSourceStack> ctx,
+                                        CommunityKey from, CommunityKey into) {
+        CommandSourceStack source = ctx.getSource();
+        MinecraftServer server = source.getServer();
+        if (from.equals(into)) {
+            source.sendFailure(Component.literal("Source and target community are identical: "
+                    + from.asString()));
+            return 0;
+        }
+        ReputationSavedData data = ReputationSavedData.get(server);
+        if (!data.writable()) {
+            source.sendFailure(Component.literal("Saved data is read-only; cannot merge communities."));
+            return 0;
+        }
+        long gameTime = server.overworld().getGameTime();
+        ReputationService.MergeSummary summary =
+                ReputationService.mergeCommunities(server, from, into, gameTime);
+        source.sendSuccess(() -> Component.literal("Merged " + from.asString() + " -> " + into.asString()
+                + ": " + summary.playersMerged() + " player(s), "
+                + summary.incidentsTransferred() + " incident(s), "
+                + summary.titlesTransferred() + " title(s), "
+                + summary.receiptsRemapped() + " receipt(s)."), true);
+        return summary.playersMerged();
     }
 
     private static int debugWitnesses(CommandContext<CommandSourceStack> ctx) {

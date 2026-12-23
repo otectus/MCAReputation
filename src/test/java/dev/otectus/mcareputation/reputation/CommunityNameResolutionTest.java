@@ -248,4 +248,26 @@ class CommunityNameResolutionTest {
                 ReputationService.communityMetadataWith(offThread, TestFixtures.PLAYER_A, OVERWORLD_0, 1000L)
                         .name());
     }
+
+    /** MR-013: Indexed metadata lookup avoids O(P) player scans, updates on direct setMetadata, and survives reload. */
+    @Test
+    void indexedMetadataFallbackWorksAcrossManyPlayersAndSurvivesReload() {
+        for (int i = 0; i < 2_000; i++) {
+            UUID filler = new UUID(0x1000L, i + 1L);
+            seam.store().getOrCreatePlayer(filler).getOrCreate(OVERWORLD_0);
+        }
+        CommunityReputationRecord namedRecord = seam.store().getOrCreatePlayer(TestFixtures.PLAYER_A)
+                .getOrCreate(OVERWORLD_0);
+        namedRecord.addBaseline(10, -1000, 1000);
+        namedRecord.setMetadata(new CommunityMetadata("Indexed Vale", Optional.of(BlockPos.ZERO), 1500L));
+
+        assertEquals("Indexed Vale",
+                seam.communityMetadata(TestFixtures.PLAYER_B, OVERWORLD_0).name());
+
+        seam.reload();
+        assertEquals("Indexed Vale",
+                seam.communityMetadata(TestFixtures.PLAYER_B, OVERWORLD_0).name());
+        assertFalse(seam.store().player(TestFixtures.PLAYER_B).isPresent(),
+                "fallback metadata lookup must not create a player record");
+    }
 }

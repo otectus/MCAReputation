@@ -2,7 +2,9 @@ package dev.otectus.mcareputation.compat;
 
 import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.McaReputationConfig;
+import dev.otectus.mcareputation.profile.FacetDefinition;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -291,9 +293,7 @@ public final class McaCompat {
     }
 
     private static String normalizePersonality(String raw) {
-        String value = raw.strip().toLowerCase(Locale.ROOT);
-        int colon = value.indexOf(':');
-        return colon >= 0 ? value.substring(colon + 1) : value;
+        return FacetDefinition.normalizePersonalityKey(raw);
     }
 
     // ------------------------------------------------------------------
@@ -312,6 +312,92 @@ public final class McaCompat {
             return OptionalInt.empty();
         } catch (Throwable t) {
             fail("homeVillageId", t);
+            return OptionalInt.empty();
+        }
+    }
+
+    /** The villager's home bed GlobalPos (dimension + pos), when assigned (MR-002). */
+    public static Optional<GlobalPos> homeBedPos(Entity villager) {
+        if (villager == null || !live()) {
+            return Optional.empty();
+        }
+        try {
+            return McaReflect.homeBedPos(villager);
+        } catch (LinkageError e) {
+            linkageFailure("homeBedPos", e);
+            return Optional.empty();
+        } catch (Throwable t) {
+            fail("homeBedPos", t);
+            return Optional.empty();
+        }
+    }
+
+    /** Persisted home village id + dimension from MCA's tracked Residency parameters (MR-002). */
+    public static Optional<McaReflect.HomeVillageRef> homeVillageReference(Entity villager) {
+        if (villager == null || !live()) {
+            return Optional.empty();
+        }
+        try {
+            return McaReflect.homeVillageReference(villager);
+        } catch (LinkageError e) {
+            linkageFailure("homeVillageReference", e);
+            return Optional.empty();
+        } catch (Throwable t) {
+            fail("homeVillageReference", t);
+            return Optional.empty();
+        }
+    }
+
+    /** True when MCA 7.8.4+ detected unreadable/corrupt VillageManager saved data (MR-013). */
+    public static boolean hasUnreadableSavedData(ServerLevel level) {
+        if (level == null || !live()) {
+            return false;
+        }
+        try {
+            return McaReflect.hasUnreadableSavedData(level);
+        } catch (LinkageError e) {
+            linkageFailure("hasUnreadableSavedData", e);
+            return false;
+        } catch (Throwable t) {
+            fail("hasUnreadableSavedData", t);
+            return false;
+        }
+    }
+
+    /** Resolves an existing or absorbed village id to its surviving village id in {@code level} (MR-003). */
+    public static OptionalInt resolveSurvivingVillageId(ServerLevel level, int villageId) {
+        return resolveSurvivingVillageId(level, villageId, null);
+    }
+
+    /** Resolves an existing or absorbed village id to its surviving village id in {@code level} (MR-003). */
+    public static OptionalInt resolveSurvivingVillageId(ServerLevel level, int villageId,
+                                                        @Nullable UUID residentUuid) {
+        if (level == null || villageId < 0 || !live()) {
+            return OptionalInt.empty();
+        }
+        try {
+            return McaReflect.resolveSurvivingVillageId(level, villageId, residentUuid);
+        } catch (LinkageError e) {
+            linkageFailure("resolveSurvivingVillageId", e);
+            return OptionalInt.empty();
+        } catch (Throwable t) {
+            fail("resolveSurvivingVillageId", t);
+            return OptionalInt.empty();
+        }
+    }
+
+    /** Finds a village in {@code level} whose resident UUID roster contains {@code villagerUuid} (MR-002). */
+    public static OptionalInt findVillageIdContainingResident(ServerLevel level, @Nullable UUID villagerUuid) {
+        if (level == null || villagerUuid == null || !live()) {
+            return OptionalInt.empty();
+        }
+        try {
+            return McaReflect.findVillageIdContainingResident(level, villagerUuid);
+        } catch (LinkageError e) {
+            linkageFailure("findVillageIdContainingResident", e);
+            return OptionalInt.empty();
+        } catch (Throwable t) {
+            fail("findVillageIdContainingResident", t);
             return OptionalInt.empty();
         }
     }

@@ -3,8 +3,8 @@
   "project_title": "MCA: Reputation",
   "mod_id": "mcareputation",
   "publish_to_site": true,
-  "versions": ["1.20.1", "1.21.1", "26.2"],
-  "loaders": ["Forge", "NeoForge", "Fabric"],
+  "versions": ["1.20.1", "1.21.1"],
+  "loaders": ["Forge", "NeoForge"],
   "guides": [
     {
       "file": "GETTING_STARTED.md",
@@ -13,7 +13,7 @@
       "nav_title": "Getting Started",
       "section": "players",
       "order": 1,
-      "summary": "Installing MCA: Reputation on Forge, NeoForge, or Fabric, Standing screen controls, optional suite companions, and a first 10 minutes walkthrough."
+      "summary": "Installing MCA: Reputation 0.7.3 on Forge 1.20.1 or NeoForge 1.21.1 (plus in-repo Fabric notes), Standing screen controls, optional suite companions, and a first 10 minutes walkthrough."
     },
     {
       "file": "STANDING_AND_DEEDS.md",

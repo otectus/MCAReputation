@@ -2,6 +2,7 @@ package dev.otectus.mcareputation.incident;
 
 import dev.otectus.mcareputation.McaReputation;
 import dev.otectus.mcareputation.McaReputationConfig;
+import dev.otectus.mcareputation.compat.CanonicalActorIds;
 import dev.otectus.mcareputation.compat.McaCompat;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -56,22 +57,29 @@ public final class WitnessResolver {
         // The victim of a survivable assault is the one witness who cannot be blocked, distracted, or
         // out of range.
         if (victim != null && victimSurvives && McaCompat.isLivingSocialMcaVillager(victim)) {
-            witnesses.add(victim.getUUID());
+            witnesses.add(CanonicalActorIds.of(victim));
         }
 
         int radius = McaReputationConfig.witnessRadius();
         int cap = McaReputationConfig.maxWitnesses();
         boolean requireLineOfSight = McaReputationConfig.requireWitnessLineOfSight();
-        UUID actorId = actor == null ? null : actor.getUUID();
-        UUID victimId = victim == null ? null : victim.getUUID();
+        UUID actorId = actor == null ? null : CanonicalActorIds.of(actor);
+        UUID victimId = victim == null ? null : CanonicalActorIds.of(victim);
+        UUID rawActorId = actor == null ? null : actor.getUUID();
+        UUID rawVictimId = victim == null ? null : victim.getUUID();
 
         AABB box = new AABB(origin, origin).inflate(radius);
         List<Entity> candidates;
         try {
-            candidates = new ArrayList<>(level.getEntities((Entity) null, box, entity ->
-                    McaCompat.isLivingSocialMcaVillager(entity)
-                            && !entity.getUUID().equals(actorId)
-                            && !entity.getUUID().equals(victimId)));
+            candidates = new ArrayList<>(level.getEntities((Entity) null, box, entity -> {
+                if (!McaCompat.isLivingSocialMcaVillager(entity)) {
+                    return false;
+                }
+                UUID candidateId = CanonicalActorIds.of(entity);
+                UUID rawCandidateId = entity.getUUID();
+                return !candidateId.equals(actorId) && !candidateId.equals(victimId)
+                        && !rawCandidateId.equals(rawActorId) && !rawCandidateId.equals(rawVictimId);
+            }));
         } catch (Throwable t) {
             McaReputation.LOGGER.debug("[MCA: Reputation] witness scan failed; treating the deed as unseen", t);
             return witnesses;
@@ -79,7 +87,7 @@ public final class WitnessResolver {
 
         candidates.sort(Comparator
                 .comparingDouble((Entity entity) -> entity.position().distanceToSqr(origin))
-                .thenComparing(entity -> entity.getUUID().toString()));
+                .thenComparing(entity -> CanonicalActorIds.of(entity).toString()));
 
         for (Entity candidate : candidates) {
             if (witnesses.size() >= cap) {
@@ -91,7 +99,7 @@ public final class WitnessResolver {
                     continue;
                 }
             }
-            witnesses.add(candidate.getUUID());
+            witnesses.add(CanonicalActorIds.of(candidate));
         }
 
         if (McaReputationConfig.debugLogging()) {
@@ -115,12 +123,15 @@ public final class WitnessResolver {
                                             @Nullable Entity victim, Set<UUID> priorWitnesses) {
         Set<UUID> combined = new LinkedHashSet<>(resolve(level, origin, actor, victim, false));
         int cap = McaReputationConfig.maxWitnesses();
+        UUID victimCanonical = victim == null ? null : CanonicalActorIds.of(victim);
+        UUID victimRaw = victim == null ? null : victim.getUUID();
         for (UUID prior : priorWitnesses) {
             if (combined.size() >= cap) {
                 break;
             }
             // A dead victim's own testimony from the assault stage does not survive them.
-            if (victim == null || !prior.equals(victim.getUUID())) {
+            if ((victimCanonical == null || !prior.equals(victimCanonical))
+                    && (victimRaw == null || !prior.equals(victimRaw))) {
                 combined.add(prior);
             }
         }
